@@ -1,0 +1,65 @@
+using System;
+using System.IO;
+using System.Text.Json;
+using Microsoft.Win32;
+
+namespace DesktopCat;
+
+/// <summary>Saved between runs. Really moving icons is left out on purpose: it is enabled by hand each time.</summary>
+public sealed class Settings
+{
+    public double Size { get; set; } = 1.3;
+    public string Coat { get; set; } = "ginger";
+    public double Volume { get; set; } = 0.25;
+    public bool HuntCursor { get; set; } = true;
+    public bool ClimbWindows { get; set; } = true;
+    public bool PlayWithIcons { get; set; } = true;
+
+    string _file = "";
+
+    public static string DefaultFile => Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "DesktopCat", "settings.json");
+
+    public static Settings Load(string file)
+    {
+        Settings s;
+        try { s = File.Exists(file) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(file)) ?? new() : new(); }
+        catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { s = new(); }
+        s._file = file;
+        s.Size = double.IsFinite(s.Size) ? Math.Clamp(s.Size, 0.5, 3) : 1.3;
+        s.Volume = double.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0, 1) : 0.25;
+        return s;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+            File.WriteAllText(_file + ".tmp", JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(_file + ".tmp", _file, true);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }   // the cat lives on without it
+    }
+}
+
+/// <summary>Start with Windows, for the current user only.</summary>
+public sealed class Autostart(string key = @"Software\Microsoft\Windows\CurrentVersion\Run")
+{
+    const string Name = "DesktopCat";
+    static string Command => $"\"{Environment.ProcessPath}\"";
+
+    public bool Enabled
+    {
+        get
+        {
+            using var k = Registry.CurrentUser.OpenSubKey(key);
+            return string.Equals(k?.GetValue(Name) as string, Command, StringComparison.OrdinalIgnoreCase);
+        }
+        set
+        {
+            using var k = Registry.CurrentUser.CreateSubKey(key);
+            if (value) k.SetValue(Name, Command); else k.DeleteValue(Name, throwOnMissingValue: false);
+        }
+    }
+}

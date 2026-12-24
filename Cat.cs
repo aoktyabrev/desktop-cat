@@ -1,0 +1,946 @@
+using System;
+using System.Collections.Generic;
+
+namespace DesktopCat;
+
+public enum CatState
+{
+    Idle, Walk, Run, Sit, Groom, Stretch, Sleep, Stalk, Wiggle, Crouch, Air, Land, Bat, Paw, Petted, Dragged
+}
+
+public enum ParticleKind { Heart, Zed, Text, Spark }
+
+public sealed class Particle
+{
+    public ParticleKind Kind;
+    public double X, Y, VX, VY, Age, Life = 1.6, Size = 1;
+    public string Text = "";
+}
+
+/// <summary>Walkable area in physical pixels.</summary>
+public readonly record struct Bounds(double Left, double Right, double Top, double Floor);
+
+/// <summary>Visible piece of a window's top edge the cat can stand on. WindowLeft lets the cat
+/// ride along when the window is moved.</summary>
+public readonly record struct Platform(long Id, double Left, double Right, double Top, double WindowLeft);
+
+/// <summary>Behaviour and physics. Knows nothing about WPF or windows.</summary>
+public sealed class Cat
+{
+    const double ScruffY = -76;          // where the "hand" holds the cat, model units
+    const double Gravity = 1900;
+    const double PawRate = 9;            // speed of tapping an icon, rad/s
+    const double StanceShare = 0.6;      // part of the step cycle when a paw is on the ground
+
+    readonly Random _rnd;
+
+    public double X, Y, VX, VY;
+    public double Scale = 1.3;           // physical pixels per model unit
+    public Bounds World;
+    public bool HuntCursor = true;
+    public IReadOnlyList<Platform> Platforms = Array.Empty<Platform>();
+    public double JumpWeight = 3;        // how eager the cat is to climb windows
+
+    public IReadOnlyList<DesktopIcon> Icons = Array.Empty<DesktopIcon>();
+
+    /// <summary>The cat has hit an icon: its id and the direction of the blow.</summary>
+    public event Action<long, int>? IconHit;
+
+    public event Action<CatSound>? Sounded;
+    public bool Purring => (State == CatState.Petted && _petIdle < 1.2) || (State == CatState.Sleep && _petMeter >= 130);
+
+    /// <summary>What the cat stands on: a window (positive), a row of icons (negative) or the floor (0).</summary>
+    public long Support { get; private set; }
+
+    public CatState State { get; private set; } = CatState.Air;
+    public Pose Pose { get; private set; } = Pose.Fall.Clone();
+    public double Facing { get; private set; } = 1;     // -1..1, animated
+    public double LookX { get; private set; }
+    public double LookY { get; private set; }
+    public double Pupil { get; private set; } = 0.5;    // 0 slit..1 round
+    public double DragAngle { get; private set; }
+    public double Time { get; private set; }
+    public List<Particle> Particles { get; } = new();
+
+    // Needs, 0..1
+    public double Energy { get; private set; } = 0.8;
+    public double Boredom { get; private set; } = 0.4;
+    public double Lonely { get; private set; } = 0.3;
+
+    /// <summary>True while the cat chases the cursor: it must not steal the user's clicks.</summary>
+    public bool IgnoresMouse => State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Paw
+                                || (State == CatState.Air && _pouncing);
+
+    readonly Pose _base = Pose.Fall.Clone();
+    int _dir = 1;
+    double _t, _dur, _targetX, _gait, _gaitAmount;
+    double _cx, _cy, _cursorSpeed, _excitement, _huntCooldown = 5, _petMeter, _petIdle, _emit;
+    double _blinkIn = 2, _blink, _dragVX, _dragVY, _dragAngV;
+    int _pounces;
+    bool _pouncing, _begging, _cursorKnown;
+
+    // Planned jump: destination window (0 = floor) and landing point relative to its left edge
+    bool _planned;
+    long _jumpId, _ignoreId;
+    double _jumpOffset, _jumpX, _jumpY, _supportLeft;
+    Platform _ground;
+
+    long _toyId;                 // icon the cat plays with, 0 = none
+    int _swipes;
+
+    /// <summary>In the air, reaching for an icon.</summary>
+    public bool Swatting { get; private set; }
+
+    public Cat(int? seed = null) => _rnd = seed is int s ? new Random(s) : new Random();
+
+    double R(double a, double b) => a + _rnd.NextDouble() * (b - a);
+    static double Clamp01(double v) => Math.Clamp(v, 0, 1);
+
+    // ---------------------------------------------------------------- commands
+
+    public void Call()
+    {
+        if (State is CatState.Dragged or CatState.Air) return;
+        _begging = true;
+        _planned = false;
+        bool here = Support == 0 || (_cx > _ground.Left && _cx < _ground.Right && Math.Abs(_cy - Y) < 250 * Scale);
+        if (here) GoTo(_cx, run: Math.Abs(_cx - X) > 350 * Scale);
+        else PlanJumpDown();
+    }
+
+    public void Play()
+    {
+        if (State is CatState.Dragged or CatState.Air) return;
+        Energy = Math.Max(Energy, 0.4);
+        _huntCooldown = 0;
+        _pounces = 0;
+        Enter(CatState.Stalk, 7);
+    }
+
+    public void ToggleSleep()
+    {
+        if (State is CatState.Dragged or CatState.Air) return;
+        if (State == CatState.Sleep) { Energy = Math.Max(Energy, 0.6); Enter(CatState.Stretch, 1.8); }
+        else Enter(CatState.Sleep, R(60, 120));
+    }
+
+    public void Poke()
+    {
+        if (State is CatState.Dragged or CatState.Air) return;
+        if (State == CatState.Sleep) { Enter(CatState.Stretch, 1.8); return; }
+        bool chirp = _rnd.Next(3) == 0;
+        Say(chirp ? "Мр?" : "Мяу!");
+        Sounded?.Invoke(chirp ? CatSound.Chirp : CatSound.Meow);
+        Jump(0, -330 * Scale, pounce: false);
+    }
+
+    public void BeginDrag()
+    {
+        _dragVX = _dragVY = _dragAngV = 0;
+        _begging = false;
+        Enter(CatState.Dragged, double.MaxValue);
+    }
+
+    public void EndDrag()
+    {
+        if (State != CatState.Dragged) return;
+        double max = 1500 * Scale;
+        Jump(Math.Clamp(_dragVX, -max, max), Math.Clamp(_dragVY, -max, max), pounce: false);
+    }
+
+    /// <summary>Freezes the cat in a finished pose, for the icon and the pose sheet.</summary>
+    public void PoseForPicture(CatState s)
+    {
+        X = Y = 0;
+        World = new Bounds(-1e6, 1e6, -1e6, 0);
+        Scale = 1;
+        _pouncing = s == CatState.Air;
+        State = s;
+        _dir = 1;
+        VX = s switch { CatState.Run => 330, CatState.Walk => 62, CatState.Stalk => 95, CatState.Air => 300, _ => 0 };
+        _cx = 1e5; _cy = -5e4;
+        for (int i = 0; i < 125; i++)
+        {
+            Time += 1 / 60.0;
+            _t += 1 / 60.0;
+            _blinkIn = 1;
+            UpdatePose(1 / 60.0);
+        }
+        LookX = 4; LookY = 0;
+    }
+
+    // ---------------------------------------------------------------- update
+
+    public void Step(double dt, double cursorX, double cursorY)
+    {
+        if (dt <= 0) return;
+        Time += dt;
+        _t += dt;
+
+        double moved = _cursorKnown ? Math.Sqrt(Sq(cursorX - _cx) + Sq(cursorY - _cy)) : 0;
+        double cvx = _cursorKnown ? (cursorX - _cx) / dt : 0, cvy = _cursorKnown ? (cursorY - _cy) / dt : 0;
+        _cx = cursorX; _cy = cursorY; _cursorKnown = true;
+        _cursorSpeed += (moved / dt - _cursorSpeed) * Math.Min(1, dt * 8);
+
+        UpdateNeeds(dt);
+        UpdatePetting(dt, moved);
+        UpdateHuntInterest(dt);
+        UpdateState(dt, cvx, cvy);
+        UpdatePose(dt);
+        UpdateParticles(dt);
+    }
+
+    static double Sq(double v) => v * v;
+
+    void UpdateNeeds(double dt)
+    {
+        double effort = State is CatState.Run or CatState.Air or CatState.Bat or CatState.Stalk ? 6 : 1;
+        Energy = Clamp01(Energy + (State == CatState.Sleep ? dt / 100 : -dt * effort / 600));
+        if (State != CatState.Sleep) Boredom = Clamp01(Boredom + dt / 180);
+        Lonely = Clamp01(Lonely + (State == CatState.Petted ? -dt / 8 : dt / 300));
+    }
+
+    bool CursorOverCat()
+    {
+        double dx = (_cx - X) / Scale * _dir, dy = (_cy - Y) / Scale;
+        double top = State == CatState.Sleep ? -45 : -98;
+        return dx > -50 && dx < 62 && dy > top && dy < 6;
+    }
+
+    void UpdatePetting(double dt, double moved)
+    {
+        if (State is CatState.Dragged or CatState.Air or CatState.Land || IgnoresMouse) { _petMeter = 0; return; }
+
+        bool stroking = CursorOverCat() && moved > 0;
+        _petMeter = Math.Max(0, _petMeter + (stroking ? moved / Scale : 0) - dt * 60);
+        _petIdle = stroking ? 0 : _petIdle + dt;
+        if (_petMeter < 130 && State != CatState.Petted) return;
+        _petMeter = Math.Min(_petMeter, 260);
+
+        if (State == CatState.Sleep)
+        {
+            Lonely = Clamp01(Lonely - dt / 8);   // purrs without waking up
+        }
+        else if (State != CatState.Petted)
+        {
+            _begging = false;
+            Enter(CatState.Petted, double.MaxValue);
+            Say("Мур-р-р");
+        }
+        if (_petIdle < 0.6) Emit(dt, 0.45, ParticleKind.Heart);
+    }
+
+    void UpdateHuntInterest(double dt)
+    {
+        _huntCooldown -= dt;
+        bool calm = State is CatState.Idle or CatState.Walk or CatState.Sit or CatState.Groom;
+        bool reachable = Math.Abs(_cx - X) < 650 * Scale && _cy > Y - 230 * Scale && _cy < Y + 30 * Scale
+                         && _cx > World.Left && _cx < World.Right;
+        bool tempting = HuntCursor && calm && !_begging && reachable && !CursorOverCat()
+                        && _cursorSpeed > 350 * Scale && Energy > 0.15 && _huntCooldown <= 0;
+        _excitement = Clamp01(_excitement + (tempting ? dt * (0.5 + 1.5 * Boredom) : -dt * 0.4));
+        if (_excitement >= 0.8)
+        {
+            _excitement = 0;
+            _pounces = 0;
+            Enter(CatState.Stalk, 6);
+        }
+    }
+
+    void Enter(CatState s, double duration)
+    {
+        State = s;
+        _t = 0;
+        _dur = duration;
+        if (s != CatState.Air) _pouncing = false;
+        Swatting = false;
+        if (s is not (CatState.Walk or CatState.Run or CatState.Crouch)) _planned = false;
+        if (s is not (CatState.Walk or CatState.Crouch or CatState.Air or CatState.Paw)) _toyId = 0;
+        if (s is not (CatState.Air or CatState.Dragged)) { VX = 0; VY = 0; }
+    }
+
+    void Jump(double vx, double vy, bool pounce)
+    {
+        Enter(CatState.Air, double.MaxValue);
+        Support = 0;
+        _ignoreId = 0;
+        _toyId = 0;
+        VX = vx; VY = vy;
+        _pouncing = pounce;
+        if (Math.Abs(vx) > 40) _dir = Math.Sign(vx);
+    }
+
+    double Margin => 62 * Scale;
+    double WallLeft => World.Left + Margin;
+    double WallRight => Math.Max(WallLeft, World.Right - Margin);
+
+    // Hard limits: on an icon in the outer column the cat may hang over the screen edge a little
+    double EdgeLeft => World.Left + 22 * Scale;
+    double EdgeRight => Math.Max(EdgeLeft, World.Right - 22 * Scale);
+    double Inset(Platform p) => Math.Min(38 * Scale, (p.Right - p.Left) / 2);
+
+    // Where the cat may walk on its current support
+    double MinX => Support == 0 ? WallLeft : Math.Clamp(_ground.Left + Inset(_ground), EdgeLeft, EdgeRight);
+    double MaxX => Support == 0 ? WallRight : Math.Max(MinX, Math.Min(_ground.Right - Inset(_ground), EdgeRight));
+
+    // ---------------------------------------------------------------- windows
+
+    /// <summary>Keeps the cat on its support, moving with it. False when there is nothing underfoot.</summary>
+    bool StayOnSupport()
+    {
+        if (Support == 0)
+        {
+            // The taskbar moved, the resolution changed or the cat is on another monitor now
+            if (World.Floor > Y + 2) return false;
+            Y = World.Floor;
+            X = Math.Clamp(X, EdgeLeft, EdgeRight);
+            return true;
+        }
+        double slack = 14 * Scale;
+        foreach (var p in Platforms)
+        {
+            if (p.Id != Support) continue;
+            double dx = p.WindowLeft - _supportLeft, dy = p.Top - Y;
+            if (Math.Abs(dx) + Math.Abs(dy) > 250 * Scale) return false;   // yanked from under the paws
+            if (X + dx < p.Left - slack || X + dx > p.Right + slack) continue;
+            X += dx;
+            Y = p.Top;
+            _targetX += dx;
+            _supportLeft = p.WindowLeft;
+            _ground = p;
+            return X >= World.Left && X <= World.Right;
+        }
+        return false;
+    }
+
+    bool TryLand(double previousY)
+    {
+        if (VY < 0) return false;
+        double slack = 14 * Scale;
+        Platform? best = null;
+        foreach (var p in Platforms)
+        {
+            if (p.Id == _ignoreId || X < p.Left - slack || X > p.Right + slack) continue;
+            if (previousY > p.Top + 1 || Y < p.Top) continue;
+            if (best is null || p.Top < best.Value.Top) best = p;
+        }
+        if (best is Platform hit && hit.Top < World.Floor)
+        {
+            Support = hit.Id;
+            _supportLeft = hit.WindowLeft;
+            _ground = hit;
+            Y = hit.Top;
+            return true;
+        }
+        if (Y < World.Floor) return false;
+        Support = 0;
+        Y = World.Floor;
+        return true;
+    }
+
+    List<Platform> Reachable()
+    {
+        double up = Math.Max(700 * Scale, 900);
+        var list = new List<Platform>();
+        foreach (var p in Platforms)
+        {
+            if (p.Id == Support || Y - p.Top > up || Math.Abs(p.Top - Y) < 5) continue;
+            if (Math.Min(p.Right, EdgeRight) - Math.Max(p.Left, EdgeLeft) < (p.Id > 0 ? 76 * Scale : 10)) continue;
+            list.Add(p);
+        }
+        return list;
+    }
+
+    void PlanJumpTo(Platform p)
+    {
+        double lo = Math.Max(p.Left + Inset(p), EdgeLeft), hi = Math.Max(lo, Math.Min(p.Right - Inset(p), EdgeRight));
+        double landing = Math.Clamp(X + R(-300, 300) * Scale, lo, hi);
+        PlanJump(p.Id, landing, landing - p.WindowLeft);
+    }
+
+    void PlanJumpDown()
+    {
+        // Prefers to step off the nearest side; in the middle of a wide window hops down in front of it
+        int side = X - _ground.Left < _ground.Right - X ? -1 : 1;
+        double edge = side < 0 ? _ground.Left : _ground.Right;
+        double landing = edge + side * R(50, 140) * Scale;
+        if (landing < WallLeft || landing > WallRight || Math.Abs(edge - X) > 450 * Scale)
+            landing = Math.Clamp(X + side * R(60, 160) * Scale, WallLeft, WallRight);
+        PlanJump(0, landing, landing);
+    }
+
+    void PlanJump(long id, double landing, double offset)
+    {
+        double away = Math.Abs(landing - X);
+        double run = R(60, 200) * Scale;
+        double from = away < 260 * Scale ? X : landing - Math.Sign(landing - X) * run;
+        GoTo(from, run: false);
+        _planned = true;
+        _jumpId = id;
+        _jumpOffset = offset;
+    }
+
+    /// <summary>Finds where the planned landing point is right now: the window may have moved.</summary>
+    bool AimJump()
+    {
+        if (_toyId != 0)
+        {
+            if (FindIcon(_toyId) is not DesktopIcon toy) return false;
+            _jumpX = toy.CenterX;
+            _jumpY = toy.CenterY;
+            return Math.Abs(_jumpX - X) < 60 * Scale && Y - _jumpY > SwatReach * Scale;
+        }
+        if (_jumpId == 0)
+        {
+            _jumpX = _jumpOffset;
+            _jumpY = World.Floor;
+            return Support != 0;
+        }
+        foreach (var p in Platforms)
+        {
+            if (p.Id != _jumpId) continue;
+            double x = p.WindowLeft + _jumpOffset;
+            if (x < p.Left || x > p.Right || x < EdgeLeft - 1 || x > EdgeRight + 1) continue;
+            _jumpX = x;
+            _jumpY = p.Top;
+            return Math.Abs(x - X) < 700 * Scale && Y - p.Top < Math.Max(800 * Scale, 1000);
+        }
+        return false;
+    }
+
+    void Leap()
+    {
+        if (_toyId != 0)
+        {
+            // Straight up, so that the raised paw meets the icon at the highest point
+            long toy = _toyId;
+            double rise = Y - _jumpY - PawHeight * Scale;
+            Jump(0, -Math.Sqrt(2 * Gravity * Scale * rise), pounce: false);
+            _toyId = toy;
+            Swatting = true;
+            return;
+        }
+        double g = Gravity * Scale, height = Y - _jumpY;
+        double apex = Math.Max(height, 0) + 40 * Scale;
+        double vy = Math.Sqrt(2 * g * apex);
+        double time = vy / g + Math.Sqrt(2 * (apex - height) / g);
+        long from = height < 0 ? Support : 0;
+        Jump((_jumpX - X) / time, -vy, pounce: false);
+        _ignoreId = from;       // jumping down must not end on the same window
+        Energy = Clamp01(Energy - 0.01);
+    }
+
+    // ---------------------------------------------------------------- icons
+
+    const double PawHeight = 80;    // raised paw in the swatting pose, model units
+    const double SwatReach = 100;   // lowest icon worth jumping for
+
+    DesktopIcon? FindIcon(long id)
+    {
+        foreach (var i in Icons) if (i.Id == id) return i;
+        return null;
+    }
+
+    /// <summary>Icons the cat can touch with a paw without getting up.</summary>
+    List<DesktopIcon> IconsAtPaw()
+    {
+        var list = new List<DesktopIcon>();
+        foreach (var i in Icons)
+        {
+            double dx = Math.Abs(i.CenterX - X) / Scale, dy = (i.CenterY - Y) / Scale;
+            if (dx is > 24 and < 66 && dy is > -85 and < 34) list.Add(i);
+        }
+        return list;
+    }
+
+    List<DesktopIcon> IconsToSwat()
+    {
+        var list = new List<DesktopIcon>();
+        foreach (var i in Icons)
+        {
+            double up = (Y - i.CenterY) / Scale;
+            if (up > SwatReach + 5 && up < 650 && i.CenterX > MinX - 25 * Scale && i.CenterX < MaxX + 25 * Scale
+                && i.CenterX > World.Left && i.CenterX < World.Right && i.CenterY > World.Top) list.Add(i);
+        }
+        return list;
+    }
+
+    void PlayWithPaw(DesktopIcon icon)
+    {
+        Enter(CatState.Paw, R(1.6, 3.2));
+        _toyId = icon.Id;
+        _swipes = 0;
+        _dir = icon.CenterX < X ? -1 : 1;
+        Boredom = Clamp01(Boredom - 0.2);
+    }
+
+    void PlanSwat(DesktopIcon icon)
+    {
+        int side = icon.CenterX > X ? -1 : 1;       // stops on the near side of the icon
+        GoTo(icon.CenterX + side * 36 * Scale, run: false);
+        _planned = true;
+        _toyId = icon.Id;
+        Boredom = Clamp01(Boredom - 0.2);
+    }
+
+    void Hit(DesktopIcon icon, bool push)
+    {
+        for (int i = 0; i < 5; i++)
+        {
+            double a = R(0, 2 * Math.PI);
+            Particles.Add(new Particle
+            {
+                Kind = ParticleKind.Spark, Life = 0.35, Size = R(0.7, 1.2),
+                X = (icon.CenterX - X) / Scale + Math.Cos(a) * 9, Y = (icon.CenterY - Y) / Scale + Math.Sin(a) * 9,
+                VX = Math.Cos(a) * 55, VY = Math.Sin(a) * 55
+            });
+        }
+        if (push) IconHit?.Invoke(icon.Id, _dir);
+    }
+
+    /// <summary>Walks towards the cursor side but never past the edge. False when stuck at it.</summary>
+    bool Advance(double dt)
+    {
+        double x = X + VX * dt;
+        x = VX > 0 ? Math.Min(x, Math.Max(X, MaxX)) : Math.Max(x, Math.Min(X, MinX));
+        bool moved = Math.Abs(x - X) > 0.001;
+        X = x;
+        return moved;
+    }
+
+    void GoTo(double x, bool run)
+    {
+        _targetX = Math.Clamp(x, MinX, MaxX);
+        Enter(run ? CatState.Run : CatState.Walk, 40);
+    }
+
+    void EndHunt()
+    {
+        _huntCooldown = R(15, 40);
+        Boredom = Clamp01(Boredom - 0.5);
+        Enter(CatState.Sit, R(3, 7));
+    }
+
+    void UpdateState(double dt, double cvx, double cvy)
+    {
+        if (State is not (CatState.Air or CatState.Dragged))
+        {
+            if (!StayOnSupport()) { Jump(0, 0, pounce: false); return; }
+        }
+
+        double dx = _cx - X;
+        switch (State)
+        {
+            case CatState.Idle:
+            case CatState.Sit:
+            case CatState.Groom:
+            case CatState.Stretch:
+                if (_t > _dur) ChooseNext();
+                break;
+
+            case CatState.Sleep:
+                if (_petMeter < 130) Emit(dt, 1.7, ParticleKind.Zed);
+                if (_t > _dur || (_t > 20 && Energy >= 1)) Enter(CatState.Stretch, 1.8);
+                break;
+
+            case CatState.Walk:
+            case CatState.Run:
+            {
+                double speed = (State == CatState.Run ? 330 : 62) * Scale;
+                double left = _targetX - X;
+                if (Math.Abs(left) <= speed * dt + 1 || _t > _dur)
+                {
+                    if (_planned) Enter(CatState.Crouch, R(0.5, 0.9));
+                    else if (_begging)
+                    {
+                        _begging = false;
+                        Say("Мяу?");
+                        Sounded?.Invoke(CatSound.Ask);
+                        Lonely = Clamp01(Lonely - 0.3);
+                        Enter(CatState.Sit, R(5, 9));
+                    }
+                    else Enter(CatState.Idle, R(0.6, 2.5));
+                    break;
+                }
+                _dir = Math.Sign(left);
+                VX = _dir * speed;
+                X += VX * dt;
+                break;
+            }
+
+            case CatState.Stalk:
+            {
+                if (Math.Abs(dx) > 8 * Scale) _dir = Math.Sign(dx);
+                bool tooHigh = _cy < Y - 330 * Scale;
+                if (_t > _dur || (tooHigh && _t > 2)) { EndHunt(); break; }
+                if (Math.Abs(dx) > 150 * Scale)
+                {
+                    VX = _dir * (Math.Abs(dx) > 350 * Scale ? 230 : 95) * Scale;
+                    // At the edge of a window: jump off after the prey
+                    if (!Advance(dt) && !tooHigh) Enter(CatState.Wiggle, R(0.6, 1.1));
+                }
+                else if (!tooHigh) Enter(CatState.Wiggle, R(0.6, 1.1));
+                else VX = 0;
+                break;
+            }
+
+            case CatState.Wiggle:
+                if (Math.Abs(dx) > 8 * Scale) _dir = Math.Sign(dx);
+                if (_t > _dur) Pounce();
+                break;
+
+            case CatState.Crouch:
+                if (!_planned || !AimJump()) { Enter(CatState.Idle, R(0.5, 1.5)); break; }
+                if (Math.Abs(_jumpX - X) > 5 * Scale) _dir = Math.Sign(_jumpX - X);
+                if (_t > _dur) Leap();
+                break;
+
+            case CatState.Air:
+            {
+                double previousY = Y;
+                VY += Gravity * Scale * dt;
+                X += VX * dt;
+                Y += VY * dt;
+                if (_toyId != 0 && VY >= 0)
+                {
+                    if (FindIcon(_toyId) is DesktopIcon swatted) Hit(swatted, push: true);
+                    _toyId = 0;
+                }
+                if (Swatting && VY > 420 * Scale) Swatting = false;
+                if (X < EdgeLeft) { X = EdgeLeft; VX = Math.Abs(VX) * 0.3; }
+                if (X > EdgeRight) { X = EdgeRight; VX = -Math.Abs(VX) * 0.3; }
+                if (TryLand(previousY))
+                {
+                    bool pounced = _pouncing;
+                    Enter(CatState.Land, pounced ? 0.18 : 0.3);
+                    _pouncing = pounced;
+                }
+                break;
+            }
+
+            case CatState.Land:
+                if (_t <= _dur) break;
+                if (!_pouncing)
+                {
+                    if (_begging) GoTo(_cx, run: Math.Abs(_cx - X) > 350 * Scale);
+                    else Enter(CatState.Idle, R(0.8, 2));
+                    break;
+                }
+                if (CanBat()) Enter(CatState.Bat, R(2, 4));
+                else if (_pounces < 4) Enter(CatState.Stalk, 5);
+                else EndHunt();
+                break;
+
+            case CatState.Bat:
+                if (Math.Abs(dx) > 12 * Scale) _dir = Math.Sign(dx);
+                if (_t > _dur) EndHunt();
+                else if (!CanBat())
+                {
+                    if (_pounces < 4) Enter(CatState.Stalk, 5); else EndHunt();
+                }
+                break;
+
+            case CatState.Paw:
+            {
+                if (_t > _dur || FindIcon(_toyId) is not DesktopIcon toy || Math.Abs(toy.CenterX - X) > 80 * Scale)
+                {
+                    Enter(CatState.Sit, R(2, 5));
+                    break;
+                }
+                int swipes = (int)((_t * PawRate + 1) / (2 * Math.PI));
+                if (swipes == _swipes) break;
+                _swipes = swipes;
+                Hit(toy, push: swipes == 2);        // one real push per game, the rest are just pats
+                break;
+            }
+
+            case CatState.Petted:
+                if (_petIdle > 1.6) Enter(CatState.Sit, R(3, 6));
+                break;
+
+            case CatState.Dragged:
+            {
+                double k = 1 - Math.Exp(-dt * 25);
+                X += (_cx - X) * k;
+                Y += (_cy - ScruffY * Scale - Y) * k;
+                _dragVX += (cvx - _dragVX) * Math.Min(1, dt * 12);
+                _dragVY += (cvy - _dragVY) * Math.Min(1, dt * 12);
+                break;
+            }
+        }
+    }
+
+    bool CanBat() => Math.Abs(_cx - X) < 75 * Scale && _cy > Y - 115 * Scale && _cy < Y + 20 * Scale;
+
+    void Pounce()
+    {
+        _pounces++;
+        const double T = 0.42;
+        double dx = Math.Clamp(_cx - X - _dir * 30 * Scale, -260 * Scale, 260 * Scale);
+        double dy = Math.Clamp(_cy + 40 * Scale - Y, -200 * Scale, -25 * Scale);
+        Jump(dx / T, (dy - 0.5 * Gravity * Scale * T * T) / T, pounce: true);
+    }
+
+    void ChooseNext()
+    {
+        CatState prev = State;
+        var reachable = Reachable();
+        var windows = reachable.FindAll(q => q.Id > 0);
+        var rows = reachable.FindAll(q => q.Id < 0);
+        var atPaw = IconsAtPaw();
+        var toSwat = IconsToSwat();
+        double lively = Energy > 0.2 ? 0.5 + Boredom : 0;
+        double room = MaxX - MinX > 20 * Scale ? 1 : 0;      // nowhere to walk on a single icon
+        var options = new (double w, Action go)[]
+        {
+            (Energy < 0.25 ? 12 : Energy < 0.5 ? 1.5 : 0.25, () => Enter(CatState.Sleep, R(45, 120))),
+            (3 * room, () => GoTo(R(MinX, MaxX), run: false)),
+            (3 * room, () => GoTo(X + (_rnd.Next(2) * 2 - 1) * R(120, 400) * Scale, run: false)),
+            (prev == CatState.Sit ? 0.3 : 3, () => Enter(CatState.Sit, R(4, 12))),
+            (prev == CatState.Groom ? 0 : prev == CatState.Sit ? 4 : 1, () => Enter(CatState.Groom, R(3, 7))),
+            (prev == CatState.Stretch ? 0 : 0.6, () => Enter(CatState.Stretch, 1.8)),
+            // up onto a window, from one window to another, or back down
+            (windows.Count > 0 && Energy > 0.2 ? JumpWeight * (Support == 0 ? 1 : 0.4) : 0,
+                () => PlanJumpTo(windows[_rnd.Next(windows.Count)])),
+            (rows.Count > 0 && Energy > 0.2 ? JumpWeight * (Support == 0 ? 0.7 : 0.4) : 0,
+                () => PlanJumpTo(rows[_rnd.Next(rows.Count)])),
+            // icons are toys
+            (atPaw.Count > 0 ? 5 * lively : 0, () => PlayWithPaw(atPaw[_rnd.Next(atPaw.Count)])),
+            (toSwat.Count > 0 ? 2 * lively : 0, () => PlanSwat(toSwat[_rnd.Next(toSwat.Count)])),
+            (Support != 0 ? 1 : 0, PlanJumpDown),
+            // sudden dash across the desktop
+            (Energy > 0.4 ? 2.5 * Boredom * room : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
+            // comes to the cursor to ask for attention
+            (Lonely > 0.4 ? 4 * Lonely : 0, () => { _begging = true; GoTo(_cx, run: false); }),
+        };
+        double total = 0;
+        foreach (var o in options) total += o.w;
+        double pick = _rnd.NextDouble() * total;
+        foreach (var o in options)
+        {
+            pick -= o.w;
+            if (pick > 0) continue;
+            o.go();
+            return;
+        }
+        Enter(CatState.Sit, 3);
+    }
+
+    // ---------------------------------------------------------------- animation
+
+    Pose TargetPose() => State switch
+    {
+        CatState.Idle or CatState.Walk => Pose.Stand,
+        CatState.Run => Pose.Run,
+        CatState.Sit => Pose.Sit,
+        CatState.Groom => Pose.Groom,
+        CatState.Stretch => Pose.Stretch,
+        CatState.Sleep => Pose.Sleep,
+        CatState.Stalk or CatState.Wiggle => Pose.Stalk,
+        CatState.Crouch => Pose.Crouch,
+        CatState.Air when Swatting => Pose.Swat,
+        CatState.Air => _pouncing || VY < -100 * Scale ? Pose.Leap : Pose.Fall,
+        CatState.Land => Pose.Land,
+        CatState.Bat or CatState.Paw => Pose.Bat,
+        CatState.Petted => Pose.Petted,
+        CatState.Dragged => Pose.Dangle,
+        _ => Pose.Stand
+    };
+
+    void UpdatePose(double dt)
+    {
+        double rate = State switch
+        {
+            CatState.Air or CatState.Land => 20,
+            CatState.Dragged or CatState.Bat or CatState.Paw or CatState.Run => 12,
+            CatState.Sleep or CatState.Stretch => 3.5,
+            _ => 7
+        };
+        _base.MoveTowards(TargetPose(), 1 - Math.Exp(-dt * rate));
+        Facing += Math.Clamp(_dir - Facing, -dt * 12, dt * 12);
+
+        var p = _base.Clone();
+
+        // Breathing
+        double breath = State == CatState.Sleep ? Math.Sin(Time * 1.9) * 1.1 : Math.Sin(Time * 3.2) * 0.5;
+        p[P.ChestR] += breath;
+        p[P.HipR] += breath * 0.7;
+        p[P.HeadY] -= breath * 0.6;
+
+        AddGait(p, dt);
+
+        switch (State)
+        {
+            case CatState.Groom:
+            {
+                double lick = Math.Sin(_t * 9);
+                p[P.HeadY] += lick * 2.5;
+                p[P.HeadTilt] += lick * 4;
+                p[P.FrontNearY] -= lick * 2;
+                break;
+            }
+            case CatState.Wiggle:
+                p[P.HipX] += Math.Sin(_t * 26) * 2.6;
+                p[P.HipY] -= 4;
+                break;
+            case CatState.Crouch:
+                p[P.HipX] += Math.Sin(_t * 18) * 1.2;
+                break;
+            case CatState.Bat:
+            {
+                double swipe = Math.Sin(_t * 13);
+                double px = Math.Clamp((_cx - X) / Scale * _dir, 18, 48);
+                double py = Math.Clamp((_cy - Y) / Scale, -80, -6);
+                p[P.FrontNearX] += (px - Pose.Bat[P.FrontNearX]) * 0.8 + swipe * 8;
+                p[P.FrontNearY] += (py - Pose.Bat[P.FrontNearY]) * 0.8 - Math.Cos(_t * 13) * 7;
+                break;
+            }
+            case CatState.Paw:
+                if (FindIcon(_toyId) is DesktopIcon toy)
+                {
+                    // Raise, then tap: the paw touches the icon when the hit is counted
+                    double tap = 0.5 + 0.5 * Math.Cos(_t * PawRate + 1);
+                    double tx = Math.Clamp((toy.CenterX - X) / Scale * _dir - 6, 14, 52);
+                    double ty = Math.Clamp((toy.CenterY - Y) / Scale, -80, 14);
+                    p[P.FrontNearX] += tx - 6 * (1 - tap) - Pose.Bat[P.FrontNearX];
+                    p[P.FrontNearY] += ty - 22 * (1 - tap) - Pose.Bat[P.FrontNearY];
+                }
+                break;
+            case CatState.Petted:
+                // Pushes the head into the hand
+                p[P.HeadX] += Math.Clamp(((_cx - X) / Scale * _dir - 16) * 0.15, -6, 6) + Math.Sin(_t * 3) * 1.5;
+                p[P.HeadTilt] += Math.Sin(_t * 3) * 8;
+                break;
+            case CatState.Air when Swatting:
+                // The paw swings down over the icon around the highest point
+                p[P.FrontNearX] += Math.Clamp(VY / Scale / 420, -1, 1) * 5;
+                p[P.FrontNearY] += Math.Clamp(VY / Scale / 420, -1, 1) * 14;
+                break;
+            case CatState.Air:
+                p[P.Rot] += Math.Clamp(VY / Scale / 22, -28, 22) * Math.Min(1, Math.Abs(VX) / (150 * Scale));
+                break;
+            case CatState.Dragged:
+                p[P.BackNearX] += Math.Sin(Time * 5) * 4;
+                p[P.BackFarX] -= Math.Sin(Time * 5 + 0.6) * 4;
+                p[P.FrontNearY] += Math.Sin(Time * 4) * 2;
+                break;
+        }
+
+        // Pendulum while held
+        double pull = State == CatState.Dragged ? Math.Clamp(_dragVX / Scale / 25, -45, 45) : 0;
+        _dragAngV += ((pull - DragAngle) * 90 - _dragAngV * 9) * dt;
+        DragAngle += _dragAngV * dt;
+
+        // Blinking
+        _blinkIn -= dt;
+        if (_blinkIn < 0) { _blinkIn = R(1.5, 6); _blink = 0.16; }
+        if (_blink > 0) { _blink -= dt; p[P.Eye] *= 0.1; }
+
+        UpdateGaze(p, dt);
+        Pose = p;
+    }
+
+    void UpdateGaze(Pose p, double dt)
+    {
+        double lx = 4, ly = 0;
+        double hx = X + p[P.HeadX] * _dir * Scale, hy = Y + p[P.HeadY] * Scale;
+        // Before a jump the cat measures the distance with its eyes
+        double gx = _cx, gy = _cy;
+        if (State == CatState.Crouch) { gx = _jumpX; gy = _jumpY; }
+        else if (_toyId != 0 && FindIcon(_toyId) is DesktopIcon icon) { gx = icon.CenterX; gy = icon.CenterY; }
+        double dx = (gx - hx) * _dir, dy = gy - hy, dist = Math.Sqrt(dx * dx + dy * dy);
+        bool watches = State is not (CatState.Sleep or CatState.Groom or CatState.Stretch or CatState.Petted);
+        if (watches && dist < 1100 * Scale && dist > 1)
+        {
+            double near = Math.Min(1, dist / (60 * Scale));
+            lx = dx / dist * 6 * near;
+            ly = dy / dist * 4 * near;
+        }
+        else if (State == CatState.Sleep) lx = 2;
+        double k = 1 - Math.Exp(-dt * 9);
+        LookX += (lx - LookX) * k;
+        LookY += (ly - LookY) * k;
+        double pupil = State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Air or CatState.Dragged ? 1 : 0.45;
+        Pupil += (pupil - Pupil) * k;
+    }
+
+    void AddGait(Pose p, double dt)
+    {
+        double speed = State is CatState.Walk or CatState.Run or CatState.Stalk ? Math.Abs(VX) / Scale : 0;
+        _gaitAmount += ((speed > 1 ? 1 : 0) - _gaitAmount) * (1 - Math.Exp(-dt * 10));
+        bool run = speed > 180;
+        double stride = run ? 46 : 24;
+        // Cadence follows the ground speed, so paws do not slide
+        _gait = (_gait + speed * dt * StanceShare / stride) % 1;
+        if (_gaitAmount < 0.01) return;
+
+        double a = _gaitAmount, lift = run ? 13 : 7;
+        void Foot(P x, P y, double phase)
+        {
+            double f = (_gait + phase) % 1, ox, oy = 0;
+            if (f < StanceShare) ox = 0.5 - f / StanceShare;
+            else
+            {
+                double s = (f - StanceShare) / (1 - StanceShare);
+                ox = -0.5 + s * s * (3 - 2 * s);
+                oy = -Math.Sin(s * Math.PI) * lift;
+            }
+            p[x] += ox * stride * a;
+            p[y] += oy * a;
+        }
+
+        if (run)
+        {
+            Foot(P.BackNearX, P.BackNearY, 0);
+            Foot(P.BackFarX, P.BackFarY, 0.1);
+            Foot(P.FrontNearX, P.FrontNearY, 0.5);
+            Foot(P.FrontFarX, P.FrontFarY, 0.6);
+            double w = Math.Sin(_gait * 2 * Math.PI);
+            p[P.HipY] += w * 4 * a;
+            p[P.ChestY] -= w * 4 * a;
+            p[P.HeadY] -= w * 2.5 * a;
+        }
+        else
+        {
+            Foot(P.BackNearX, P.BackNearY, 0);
+            Foot(P.FrontNearX, P.FrontNearY, 0.75);
+            Foot(P.BackFarX, P.BackFarY, 0.5);
+            Foot(P.FrontFarX, P.FrontFarY, 0.25);
+            double w = Math.Sin(_gait * 4 * Math.PI);
+            p[P.HipY] += w * 1.1 * a;
+            p[P.ChestY] -= w * 1.1 * a;
+            p[P.HeadY] += Math.Cos(_gait * 4 * Math.PI) * 1.3 * a;
+        }
+    }
+
+    // ---------------------------------------------------------------- particles
+
+    void Say(string text)
+    {
+        Particles.RemoveAll(q => q.Kind == ParticleKind.Text);
+        Particles.Add(new Particle
+        {
+            Kind = ParticleKind.Text, Text = text, Life = 1.8,
+            X = Pose[P.HeadX] * _dir, Y = Pose[P.HeadY] - 36, VY = -9
+        });
+    }
+
+    void Emit(double dt, double every, ParticleKind kind)
+    {
+        _emit += dt;
+        if (_emit < every) return;
+        _emit = 0;
+        Particles.Add(new Particle
+        {
+            Kind = kind, Size = R(0.7, 1.15), Life = kind == ParticleKind.Zed ? 2.6 : 1.6,
+            X = Pose[P.HeadX] * _dir + R(-12, 12), Y = Pose[P.HeadY] - 24,
+            VX = kind == ParticleKind.Zed ? 7 * _dir : R(-8, 8), VY = kind == ParticleKind.Zed ? -15 : -28
+        });
+    }
+
+    void UpdateParticles(double dt)
+    {
+        foreach (var q in Particles) { q.Age += dt; q.X += q.VX * dt; q.Y += q.VY * dt; }
+        Particles.RemoveAll(q => q.Age >= q.Life);
+    }
+}
