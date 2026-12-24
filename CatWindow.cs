@@ -5,7 +5,6 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
-using System.Windows.Threading;
 using Forms = System.Windows.Forms;
 
 namespace DesktopCat;
@@ -37,11 +36,11 @@ public sealed class CatWindow : Window
 
     readonly View _view;
     readonly Stopwatch _clock = Stopwatch.StartNew();
-    readonly DispatcherTimer _slowTimer = new(DispatcherPriority.Render);
+    FrameClock? _frames;
     IntPtr _hwnd;
     double _last, _nextWorldCheck, _nextLedgeCheck, _ridingUntil;
     Native.RECT _supportFrame;
-    bool _clickThrough, _smooth, _covered, _hiddenByUser, _pressed;
+    bool _clickThrough, _covered, _hiddenByUser, _pressed;
     Native.POINT _pressPoint;
 
     public CatWindow(Cat cat)
@@ -58,7 +57,6 @@ public sealed class CatWindow : Window
         Content = _view = new View { Cat = cat };
         SetSize(1.3);
 
-        _slowTimer.Tick += (_, _) => Tick();
         SourceInitialized += (_, _) =>
         {
             _hwnd = new WindowInteropHelper(this).Handle;
@@ -67,9 +65,9 @@ public sealed class CatWindow : Window
             Cat.X = (Cat.World.Left + Cat.World.Right) / 2;
             Cat.Y = Cat.World.Top + (Cat.World.Floor - Cat.World.Top) * 0.6;   // drops in from above
             Place();
-            SetSmooth(true);
+            _frames = new FrameClock(Tick);
         };
-        Closed += (_, _) => { SetSmooth(false); _slowTimer.Stop(); };
+        Closed += (_, _) => _frames?.Dispose();
     }
 
     public double Size => _view.Size;
@@ -93,21 +91,11 @@ public sealed class CatWindow : Window
 
     // ---------------------------------------------------------------- frame loop
 
-    /// <summary>Every monitor frame while something moves; a slow timer while the cat is calm or hidden.</summary>
-    void SetSmooth(bool on)
-    {
-        if (_smooth == on) return;
-        _smooth = on;
-        if (on) { _slowTimer.Stop(); CompositionTarget.Rendering += OnRendering; }
-        else { CompositionTarget.Rendering -= OnRendering; _slowTimer.Start(); }
-    }
-
-    void OnRendering(object? sender, EventArgs e) => Tick();
-
+    /// <summary>60 times a second while something moves, less often while the cat is calm or hidden.</summary>
     void Tick()
     {
         double now = _clock.Elapsed.TotalSeconds, dt = now - _last;
-        if (dt < 1.0 / 75) return;
+        if (dt < 0.004) return;
         _last = now;
 
         if (now > _nextWorldCheck)
@@ -129,8 +117,8 @@ public sealed class CatWindow : Window
             Place();
         }
         Sounds?.UpdatePurr(visible && Cat.Purring, Math.Min(dt, 0.5));
-        _slowTimer.Interval = TimeSpan.FromMilliseconds(!visible ? 500 : Cat.State == CatState.Sleep ? 60 : 33);
-        SetSmooth(visible && (!Cat.IsCalm || now < _ridingUntil));
+        _frames!.Interval = !visible ? 500 : Cat.IsFast || now < _ridingUntil ? 16
+            : !Cat.IsCalm ? 22 : Cat.State == CatState.Sleep ? 66 : 33;
     }
 
     /// <summary>The window under the cat is followed every frame; all windows are rescanned
