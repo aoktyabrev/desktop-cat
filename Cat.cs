@@ -67,6 +67,10 @@ public sealed class Cat
     public double Boredom { get; private set; } = 0.4;
     public double Lonely { get; private set; } = 0.3;
 
+    /// <summary>Barely moves: a lower frame rate is enough. The first moments of a state are still
+    /// animated in full, because the pose is changing.</summary>
+    public bool IsCalm => _t > 0.7 && State is (CatState.Idle or CatState.Sit or CatState.Groom or CatState.Sleep);
+
     /// <summary>True while the cat chases the cursor: it must not steal the user's clicks.</summary>
     public bool IgnoresMouse => State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Paw
                                 || (State == CatState.Air && _pouncing);

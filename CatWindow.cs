@@ -93,7 +93,7 @@ public sealed class CatWindow : Window
 
     // ---------------------------------------------------------------- frame loop
 
-    /// <summary>Every monitor frame while awake; a slow timer while asleep or hidden.</summary>
+    /// <summary>Every monitor frame while something moves; a slow timer while the cat is calm or hidden.</summary>
     void SetSmooth(bool on)
     {
         if (_smooth == on) return;
@@ -107,7 +107,7 @@ public sealed class CatWindow : Window
     void Tick()
     {
         double now = _clock.Elapsed.TotalSeconds, dt = now - _last;
-        if (dt < 1.0 / 90) return;
+        if (dt < 1.0 / 75) return;
         _last = now;
 
         if (now > _nextWorldCheck)
@@ -120,7 +120,7 @@ public sealed class CatWindow : Window
         {
             UpdateLedges(now);
             Native.GetCursorPos(out var c);
-            Cat.Step(Math.Min(dt, 0.05), c.X, c.Y);
+            Cat.Step(Math.Min(dt, Cat.IsCalm ? 0.1 : 0.05), c.X, c.Y);
             if (_clickThrough != Cat.IgnoresMouse)
             {
                 _clickThrough = Cat.IgnoresMouse;
@@ -129,8 +129,8 @@ public sealed class CatWindow : Window
             Place();
         }
         Sounds?.UpdatePurr(visible && Cat.Purring, Math.Min(dt, 0.5));
-        _slowTimer.Interval = TimeSpan.FromMilliseconds(visible ? 45 : 500);
-        SetSmooth(visible && (Cat.State != CatState.Sleep || now < _ridingUntil));
+        _slowTimer.Interval = TimeSpan.FromMilliseconds(!visible ? 500 : Cat.State == CatState.Sleep ? 60 : 33);
+        SetSmooth(visible && (!Cat.IsCalm || now < _ridingUntil));
     }
 
     /// <summary>The window under the cat is followed every frame; all windows are rescanned
@@ -145,7 +145,7 @@ public sealed class CatWindow : Window
             rescan = true;
         }
         if (!rescan) return;
-        _nextLedgeCheck = now + (Cat.State == CatState.Air ? 0.05 : 0.2);
+        _nextLedgeCheck = now + (Cat.State == CatState.Air ? 0.05 : Cat.IsCalm ? 0.4 : 0.2);
         var windows = new List<Ledges.Win>();
         foreach (var (h, f) in Native.AppWindows()) windows.Add(new(h, f.Left, f.Top, f.Right, f.Bottom));
 
