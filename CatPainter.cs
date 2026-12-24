@@ -53,7 +53,7 @@ public static class CatPainter
         double hr = p[P.HipR], cr = p[P.ChestR];
         Point head = new(p[P.HeadX], p[P.HeadY]);
         bool curled = cat.State == CatState.Sleep;
-        bool pawUp = cat.State is CatState.Groom or CatState.Bat or CatState.Paw || cat.Swatting;
+        bool pawUp = cat.State is CatState.Groom or CatState.Bat or CatState.Paw or CatState.Kick || cat.Swatting;
 
         var shoulder = new Point(chest.X, chest.Y + cr * 0.35);
         var thigh = new Point(hip.X - 1, hip.Y + hr * 0.25);

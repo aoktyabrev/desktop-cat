@@ -21,6 +21,7 @@ static class DevCheck
         DrawPoses(Path.Combine(dir, "poses.png"));
         DrawIconScenes(Path.Combine(dir, "icons.png"));
         DrawCoats(Path.Combine(dir, "coats.png"));
+        DrawToyScenes(Path.Combine(dir, "toys.png"));
         Sounds.Generate(Path.Combine(dir, "sounds"));
         var log = new StringBuilder();
         bool ok = true;
@@ -197,6 +198,102 @@ static class DevCheck
         Save(v, cols * w, rows * h, file);
     }
 
+    /// <summary>Kick and meal at the right moment, from a real run of the behaviour.</summary>
+    static void DrawToyScenes(string file)
+    {
+        const int w = 330, h = 230;
+        var v = new DrawingVisual();
+        using (var dc = v.RenderOpen())
+        {
+            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(70, 84, 96)), null, new Rect(0, 0, 4 * w, h));
+            for (int n = 0; n < 4; n++)
+            {
+                var world = new Bounds(0, 1400, 0, 900);
+                var ball = new Ball { World = world, X = n == 1 ? 14 : 700, Y = 800 };
+                var bowl = new Bowl { World = world, X = 900, Y = 899 };
+                var cat = new Cat(20 + n) { World = world, X = 500, Y = 899, Ball = ball };
+                if (n > 1) { cat.Bowl = bowl; cat.Ball = null; for (int i = 0; i < 100; i++) { bowl.Step(1 / 60.0, cat.Platforms); cat.Step(1 / 60.0, 100, 100); } cat.OfferFood(); }
+                var wanted = n < 2 ? CatState.Kick : CatState.Eat;
+                double inState = 0;
+                for (int i = 0; i < 400000 && inState < (n < 2 ? 0.2 : 2); i++)
+                {
+                    ball.Step(1 / 60.0, cat.Platforms);
+                    bowl.Step(1 / 60.0, cat.Platforms);
+                    cat.Step(1 / 60.0, 100, 100);
+                    inState = cat.State == wanted ? inState + 1 / 60.0 : 0;
+                }
+                dc.PushClip(new RectangleGeometry(new Rect(n * w, 0, w - 4, h)));
+                dc.PushTransform(new TranslateTransform(n * w + w / 2.0 - cat.X, 200 - cat.Y));
+                dc.DrawLine(new Pen(Brushes.Gray, 1), new Point(0, 900), new Point(1400, 900));
+                void At(double x, double y, Action paint) { dc.PushTransform(new TranslateTransform(x, y)); dc.PushTransform(new ScaleTransform(1.3, 1.3)); paint(); dc.Pop(); dc.Pop(); }
+                if (n > 1) At(bowl.X, bowl.Y, () => ToyPainter.DrawBowl(dc, bowl.Food)); else At(ball.X, ball.Y, () => ToyPainter.DrawBall(dc, ball.Angle));
+                At(cat.X, cat.Y, () => CatPainter.Draw(dc, cat, 1));
+                dc.Pop(); dc.Pop();
+            }
+        }
+        Save(v, 4 * w, h, file);
+    }
+
+    /// <summary>--bench FILE: average cost of the parts of one frame.</summary>
+    public static int Bench(string report)
+    {
+        var log = new StringBuilder();
+        void Measure(string name, int times, Action work)
+        {
+            for (int i = 0; i < times / 5; i++) work();     // warm-up
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            for (int i = 0; i < times; i++) work();
+            log.AppendLine($"{name}: {clock.Elapsed.TotalMilliseconds / times:F3} ms");
+        }
+        var cat = new Cat(1);
+        cat.PoseForPicture(CatState.Walk);
+        var bmp = new RenderTargetBitmap(416, 312, 96, 96, PixelFormats.Pbgra32);
+        var v = new DrawingVisual();
+        void Record() { using var dc = v.RenderOpen(); dc.PushTransform(new TranslateTransform(208, 266)); dc.PushTransform(new ScaleTransform(1.3, 1.3)); CatPainter.Draw(dc, cat, 1); }
+        Measure("describe the picture", 3000, Record);
+        Measure("software raster", 500, () => { bmp.Clear(); bmp.Render(v); });
+        Measure("scan windows", 300, () => Native.AppWindows());
+        Measure("behaviour step", 20000, () => cat.Step(1 / 60.0, 100, 100));
+        File.WriteAllText(report, log.ToString());
+        return 0;
+    }
+
+    /// <summary>--bench-window hw|sw|hw-wpf|sw-wpf FILE: CPU use of a real transparent window,
+    /// paced by FrameClock or by WPF itself.</summary>
+    public static int BenchWindow(string mode, string report)
+    {
+        if (mode.StartsWith("sw")) RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        var app = new Application();
+        var cat = new Cat(1) { World = new Bounds(0, 1920, 0, 1000), X = 500, Y = 1000 };
+        var ball = new Ball { World = cat.World, X = 400, Y = 300 };
+        var w = new ToyWindow(ball, "bench", new Size(320, 240), new Point(160, 205), dc => CatPainter.Draw(dc, cat, 1), () => { }) { WindowStartupLocation = WindowStartupLocation.Manual };
+        w.Place(1.3, 0);
+        w.Show();
+        int frames = 0;
+        var me = System.Diagnostics.Process.GetCurrentProcess();
+        double cpu = 0;
+        int from = -1;
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        void Frame()
+        {
+            cat.Step(1 / 60.0, 100, 100);
+            ball.X = 400 + frames % 300;
+            ball.Y = 700;
+            w.Place(1.3, ++frames);
+            double ms = clock.Elapsed.TotalMilliseconds;
+            if (from < 0 && ms > 1500) { me.Refresh(); cpu = me.TotalProcessorTime.TotalMilliseconds; from = frames; clock.Restart(); }
+            else if (from >= 0 && ms > 5000)
+            {
+                me.Refresh();
+                File.WriteAllText(report, $"{mode}: {(me.TotalProcessorTime.TotalMilliseconds - cpu) / ms * 100:F1} % of a core, {(frames - from) / ms * 1000:F0} fps\n");
+                Environment.Exit(0);
+            }
+        }
+        if (mode.EndsWith("-wpf")) CompositionTarget.Rendering += (_, _) => Frame(); else _ = new FrameClock(Frame);
+        app.Run();
+        return 0;
+    }
+
     static void DrawCoats(string file)
     {
         const int w = 190, h = 190;
@@ -244,6 +341,8 @@ static class DevCheck
             var auto = new Autostart(key);
             int recoloured = 0;
             bool exited = false;
+            window.HasBall = settings.Ball;
+            window.SetBowl(settings.Bowl, null);
             using var menu = TrayMenu.Build(window, icons, sounds, settings, auto, () => recoloured++, () => exited = true);
             System.Windows.Forms.ToolStripMenuItem Item(string text) =>
                 menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == text);
@@ -261,6 +360,14 @@ static class DevCheck
             Expect("windows off", !window.ClimbWindows && !Settings.Load(file).ClimbWindows);
             Item("Играть с иконками").PerformClick();
             Expect("icons off", !icons.Enabled && !Settings.Load(file).PlayWithIcons);
+            Item("Миска").PerformClick();
+            Expect("bowl off is saved", !Settings.Load(file).Bowl);
+            Item("Клубок").PerformClick();
+            Expect("ball off is saved", !Settings.Load(file).Ball);
+            Item("Клубок").PerformClick();
+            Expect("ball on", window.HasBall && Settings.Load(file).Ball);
+            Item("Покормить").PerformClick();
+            Expect("feeding brings the bowl", cat.Bowl is { Food: 1 } && Settings.Load(file).Bowl);
             Item("Запускать вместе с Windows").PerformClick();
             Expect("autostart on", new Autostart(key).Enabled);
             Item("Запускать вместе с Windows").PerformClick();
@@ -315,7 +422,13 @@ static class DevCheck
         int landings = 0, lost = 0;
         double onWindows = 0;
         long before = 0;
-        int hits = 0;
+        int hits = 0, meals = 0, kicks = 0;
+        double nightSleep = 0, nightAll = 0, daySleep = 0, dayAll = 0;
+        var ball = new Ball { World = cat.World, X = 1500, Y = 100 };
+        var bowl = new Bowl { World = cat.World, X = 60, Y = 1300 };
+        cat.Ball = ball;
+        cat.Bowl = bowl;
+        var was = cat.State;
         double onIcons = 0;
         var icons = new List<DesktopIcon>();
         for (int c = 0; c < 4; c++) for (int r = 0; r < 9; r++) if ((c + r) % 4 != 3) icons.Add(new(icons.Count + 1, 21 + c * 75, 2 + r * 85, 32));
@@ -350,7 +463,24 @@ static class DevCheck
             cat.Platforms = ledges;
             cat.Icons = icons;
 
+            // One simulated day passes in the two hours; the user leaves for ten minutes and refills the bowl
+            cat.Hour = i / 18000.0 % 24;
+            cat.UserAway = i is > 250000 and < 286000;
+            if (i % 60000 == 0) bowl.Fill();
+            if (i % 45000 == 30000) ball.Grab(ball.X, ball.Y);
+            if (i % 45000 is > 30000 and < 30030) ball.MoveHand(ball.X + 25, ball.Y - 20);
+            if (i % 45000 == 30030) ball.Release();
+            ball.World = bowl.World = cat.World;
+            ball.Step(dt, ledges);
+            bowl.Step(dt, Array.Empty<Platform>());
+
             cat.Step(dt, cx, cy);
+            if (cat.State != was && was == CatState.Eat) meals++;
+            if (cat.State != was && was == CatState.Kick) kicks++;
+            was = cat.State;
+            bool night = cat.Hour is >= 23 or < 6;
+            if (night) { nightAll += dt; if (cat.State == CatState.Sleep) nightSleep += dt; }
+            else if (!cat.UserAway) { dayAll += dt; if (cat.State == CatState.Sleep) daySleep += dt; }
             if (cat.Support > 0) onWindows += dt;
             if (cat.Support < 0) onIcons += dt;
             if (cat.Support != 0 && before == 0) landings++;
@@ -361,6 +491,8 @@ static class DevCheck
                 : !ledges.Any(q => q.Id == cat.Support && Math.Abs(q.Top - cat.Y) < 0.01));
             time[cat.State] = time.GetValueOrDefault(cat.State) + dt;
 
+            foreach (var thing in new Thing[] { ball, bowl })
+                floating |= !double.IsFinite(thing.X + thing.Y + thing.VX + thing.VY) || thing.Y > cat.World.Floor + 0.01 || thing.X < 0 || thing.X > cat.World.Right;
             bool bad = floating || !double.IsFinite(cat.X + cat.Y) || cat.Pose.V.Any(q => !double.IsFinite(q))
                 || (cat.State != CatState.Dragged && (cat.Y > cat.World.Floor + 0.01 || cat.X < 0 || cat.X > cat.World.Right))
                 || cat.Particles.Count > 30;
@@ -369,9 +501,9 @@ static class DevCheck
             return false;
         }
         double total = time.Values.Sum();
-        log.AppendLine($"seed {seed}: on windows {onWindows / total:P0}, on icons {onIcons / total:P0}, icon hits {hits}, landed {landings}, window closed underfoot {lost}; " + string.Join(", ",
+        log.AppendLine($"seed {seed}: on windows {onWindows / total:P0}, on icons {onIcons / total:P0}, meals {meals}, ball kicks {kicks}, asleep at night {nightSleep / nightAll:P0} / by day {daySleep / dayAll:P0}, icon hits {hits}, landed {landings}, window closed underfoot {lost}; " + string.Join(", ",
             time.OrderByDescending(q => q.Value).Select(q => $"{q.Key} {q.Value / total:P1}")));
         seen.UnionWith(time.Keys);
-        return landings > 0 && lost > 0 && hits > 0 && onIcons > 0;
+        return landings > 0 && lost > 0 && hits > 0 && onIcons > 0 && meals > 0 && kicks > 0 && nightSleep / nightAll > daySleep / dayAll;
     }
 }

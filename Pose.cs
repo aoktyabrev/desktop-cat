@@ -69,6 +69,10 @@ public sealed class Pose
         (26, 0), (34, 0), (-26, 0), (-17, 0), (180, -2, 10), ear: 0.2);
     public static readonly Pose Crouch = Make((-23, -24, 17.5), (17, -28, 15), (32, -52, -10),
         (22, 0), (30, 0), (-25, 0), (-15, 0), (185, -4, 12), ear: 0.1);
+    public static readonly Pose Eat = Make((-28, -35, 16), (14, -29, 15), (33, -31, 22),
+        (12, 0), (20, 0), (-32, 0), (-23, 0), (175, -5, 6), eye: 0.1, ear: 0.15, smile: 1);
+    public static readonly Pose Kick = Make((-24, -26, 17), (14, -31, 15), (27, -53, 6),
+        (34, -14), (24, 0), (-28, 0), (-18, 0), (165, -6, 16), ear: 0.1);
     public static readonly Pose Leap = Make((-26, -36, 15.5), (22, -42, 15), (43, -57, 0),
         (47, -38), (52, -46), (-52, -14), (-46, -8), (170, 4, 4), ear: 0.4);
     public static readonly Pose Swat = Make((-9, -26, 16), (3, -55, 14.5), (6, -79, -12),

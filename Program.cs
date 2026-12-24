@@ -16,6 +16,8 @@ static class Program
     {
         if (args.Length == 2 && args[0] == "--check") return DevCheck.Run(args[1]);
 
+        if (args.Length == 3 && args[0] == "--bench-window") return DevCheck.BenchWindow(args[1], args[2]);
+        if (args.Length == 2 && args[0] == "--bench") return DevCheck.Bench(args[1]);
         if (args.Length == 2 && args[0] == "--check-menu") return DevCheck.CheckMenu(args[1]);
         if (args.Length == 2 && args[0] == "--icon-move") return DevCheck.MoveOwnIcon(args[1]);
         if (args.Length == 2 && args[0] == "--icons") return DevCheck.DumpIcons(args[1]);
@@ -50,7 +52,13 @@ static class Program
             menu.Show(Forms.Cursor.Position);
             Native.SetForegroundWindow(menu.Handle);   // otherwise it would not close on an outside click
         };
-        app.Startup += (_, _) => window.Show();
+        app.Startup += (_, _) =>
+        {
+            window.Show();
+            window.HasBall = settings.Ball;
+            window.SetBowl(settings.Bowl, settings.BowlX);
+            window.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
+        };
         int code = app.Run();
         tray.Visible = false;
         return code;

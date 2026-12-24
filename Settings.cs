@@ -14,6 +14,9 @@ public sealed class Settings
     public bool HuntCursor { get; set; } = true;
     public bool ClimbWindows { get; set; } = true;
     public bool PlayWithIcons { get; set; } = true;
+    public bool Ball { get; set; } = true;
+    public bool Bowl { get; set; } = true;
+    public double? BowlX { get; set; }
 
     string _file = "";
 

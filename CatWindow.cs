@@ -83,6 +83,77 @@ public sealed class CatWindow : Window
     public DesktopIcons? Icons { get; set; }
     public Sounds? Sounds { get; set; }
 
+    // ---------------------------------------------------------------- things
+
+    ToyWindow? _ballWindow, _bowlWindow;
+    long _ballSupportSeen;
+    Native.RECT _ballFrame;
+
+    public bool HasBall
+    {
+        get => Cat.Ball is not null;
+        set
+        {
+            if (value == HasBall) return;
+            if (!value) { Cat.Ball = null; _ballWindow!.Close(); _ballWindow = null; return; }
+            var ball = new Ball { World = Cat.World, Scale = Cat.Scale, X = Cat.X + 150 * Cat.Scale, Y = Cat.World.Top + (Cat.World.Floor - Cat.World.Top) * 0.5 };
+            Cat.Ball = ball;
+            _ballWindow = new ToyWindow(ball, "Клубок", ToyPainter.BallBox, ToyPainter.BallOrigin, dc => ToyPainter.DrawBall(dc, ball.Angle),
+                click: () => ball.Kick(0, -350 * ball.Scale));
+            _ballWindow.Place(Size, ball.Angle);
+            ShowToys();
+        }
+    }
+
+    /// <summary>Raised when the bowl has come to rest in a new place.</summary>
+    public event Action<double>? BowlMoved;
+
+    public void SetBowl(bool on, double? x)
+    {
+        if (on == (Cat.Bowl is not null)) return;
+        if (!on) { Cat.Bowl = null; _bowlWindow!.Close(); _bowlWindow = null; return; }
+        var bowl = new Bowl { World = Cat.World, Scale = Cat.Scale, X = x ?? Cat.World.Right - 250 * Cat.Scale, Y = Cat.World.Floor - 1 };
+        Cat.Bowl = bowl;
+        _bowlWindow = new ToyWindow(bowl, "Миска", ToyPainter.BowlBox, ToyPainter.BowlOrigin, dc => ToyPainter.DrawBowl(dc, bowl.Food), click: bowl.Fill);
+        _bowlWindow.Place(Size, bowl.Food);
+        ShowToys();
+    }
+
+    void ShowToys()
+    {
+        var v = _hiddenByUser || _covered ? Visibility.Hidden : Visibility.Visible;
+        if (_hwnd == IntPtr.Zero) return;
+        foreach (var w in new[] { _ballWindow, _bowlWindow })
+            if (w is not null && w.Visibility != v) w.Visibility = v;
+    }
+
+    /// <summary>True while a thing is moving and needs every frame.</summary>
+    bool StepToys(double dt)
+    {
+        bool moving = false;
+        if (Cat.Ball is Ball ball)
+        {
+            ball.Step(dt, Cat.Platforms);
+            _ballWindow!.Place(Size, Math.Round(ball.Angle));
+            moving |= ball.Moving;
+        }
+        if (Cat.Bowl is Bowl bowl)
+        {
+            bool before = bowl.Moving;
+            bowl.Step(dt, Array.Empty<Platform>());         // the bowl always stands on the floor
+            _bowlWindow!.Place(Size, Math.Round(bowl.Food, 2));
+            moving |= bowl.Moving;
+            if (before && !bowl.Moving) BowlMoved?.Invoke(bowl.X);
+        }
+        return moving;
+    }
+
+    static Bounds AreaAt(double x, double y)
+    {
+        var a = Forms.Screen.FromPoint(new System.Drawing.Point((int)x, (int)y - 5)).WorkingArea;
+        return new Bounds(a.Left, a.Right, a.Top, a.Bottom);
+    }
+
     public bool HiddenByUser
     {
         get => _hiddenByUser;
@@ -109,6 +180,7 @@ public sealed class CatWindow : Window
             UpdateLedges(now);
             Native.GetCursorPos(out var c);
             Cat.Step(Math.Min(dt, Cat.IsCalm ? 0.1 : 0.05), c.X, c.Y);
+            if (StepToys(Math.Min(dt, 0.05))) _ridingUntil = now + 0.2;
             if (_clickThrough != Cat.IgnoresMouse)
             {
                 _clickThrough = Cat.IgnoresMouse;
@@ -132,6 +204,13 @@ public sealed class CatWindow : Window
             _ridingUntil = now + 0.5;
             rescan = true;
         }
+        if (Cat.Ball is { Support: > 0 } ball && Native.TryGetFrame((IntPtr)ball.Support, out var f2) && (ball.Support != _ballSupportSeen || !f2.Equals(_ballFrame)))
+        {
+            _ballSupportSeen = ball.Support;
+            _ballFrame = f2;
+            _ridingUntil = now + 0.5;
+            rescan = true;
+        }
         if (!rescan) return;
         _nextLedgeCheck = now + (Cat.State == CatState.Air ? 0.05 : Cat.IsCalm ? 0.4 : 0.2);
         var windows = new List<Ledges.Win>();
@@ -151,6 +230,11 @@ public sealed class CatWindow : Window
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)Cat.X, (int)Cat.Y - 5));
         var a = screen.WorkingArea;
         Cat.World = new Bounds(a.Left, a.Right, a.Top, a.Bottom);
+        foreach (var thing in new Thing?[] { Cat.Ball, Cat.Bowl })
+            if (thing is not null) thing.World = AreaAt(thing.X, thing.Y);
+        var time = DateTime.Now.TimeOfDay;
+        Cat.Hour = time.TotalHours;
+        Cat.UserAway = Native.IdleSeconds() > 300;
         _covered = Native.IsFullscreenOn(screen.Bounds);
         UpdateVisibility();
     }
@@ -159,6 +243,7 @@ public sealed class CatWindow : Window
     {
         var v = _hiddenByUser || _covered ? Visibility.Hidden : Visibility.Visible;
         if (_hwnd != IntPtr.Zero && Visibility != v) Visibility = v;
+        ShowToys();
     }
 
     void Place()

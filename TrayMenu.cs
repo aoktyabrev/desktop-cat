@@ -11,6 +11,7 @@ static class TrayMenu
     {
         var cat = window.Cat;
         var menu = new Forms.ContextMenuStrip();
+        Forms.ToolStripMenuItem? bowl = null;
 
         Forms.ToolStripMenuItem Toggle(string text, bool on, Action<bool> set)
         {
@@ -35,6 +36,13 @@ static class TrayMenu
 
         menu.Items.Add("Позвать", null, (_, _) => { window.HiddenByUser = false; cat.Call(); });
         menu.Items.Add("Поиграть", null, (_, _) => { window.HiddenByUser = false; cat.Play(); });
+        menu.Items.Add("Покормить", null, (_, _) =>
+        {
+            window.HiddenByUser = false;
+            if (cat.Bowl is null) bowl!.Checked = true;
+            cat.Bowl!.Fill();
+            cat.OfferFood();
+        });
         var sleep = menu.Items.Add("Уложить спать", null, (_, _) => cat.ToggleSleep());
         menu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -54,6 +62,8 @@ static class TrayMenu
 
         Toggle("Охотиться на курсор", settings.HuntCursor, v => cat.HuntCursor = settings.HuntCursor = v);
         Toggle("Запрыгивать на окна", settings.ClimbWindows, v => window.ClimbWindows = settings.ClimbWindows = v);
+        Toggle("Клубок", settings.Ball, v => window.HasBall = settings.Ball = v);
+        bowl = Toggle("Миска", settings.Bowl, v => window.SetBowl(settings.Bowl = v, settings.BowlX));
         var toys = Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
         // Off at every start: the user's layout is touched only on request
         var push = new Forms.ToolStripMenuItem("Сдвигать иконки по-настоящему") { CheckOnClick = true };
