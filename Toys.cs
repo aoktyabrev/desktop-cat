@@ -153,6 +153,15 @@ public sealed class Ball : Thing
     public bool TakeThrown() { bool t = _thrown; _thrown = false; return t; }
 }
 
+/// <summary>Cardboard box: every cat's favourite place.</summary>
+public sealed class CardBox : Thing
+{
+    protected override double Radius => 44;
+    protected override double Bounciness => 0.1;
+    protected override double Friction => 900;
+    public bool Moving => Held || !Resting || VX != 0;
+}
+
 /// <summary>Food bowl.</summary>
 public sealed class Bowl : Thing
 {

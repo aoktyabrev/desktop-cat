@@ -119,6 +119,38 @@ public static class ToyPainter
         KibbleLight = B("#C98A55"), Fish = B("#E8F4FB");
     static readonly Pen YarnEdge = Line("#7A1F3C", 1.5), Strand = Line("#B93A60", 1.3), StrandLight = Line("#F48BA8", 1.1), BowlEdge = Line("#1F4B68", 1.5);
 
+    static readonly Brush Card = B("#C99A62"), CardDark = B("#8F6638"), CardFlap = B("#D9AE78"), Tape = B("#E8D3A8");
+    static readonly Pen CardEdge = Line("#5E4122", 1.5);
+
+    public static readonly Size BoxBox = new(120, 62);
+    public static readonly Point BoxOrigin = new(60, 57);
+
+    static StreamGeometry Quad(Point a, Point b, Point c, Point d)
+    {
+        var g = new StreamGeometry();
+        using var x = g.Open();
+        x.BeginFigure(a, true, true);
+        x.LineTo(b, true, true);
+        x.LineTo(c, true, true);
+        x.LineTo(d, true, true);
+        return g;
+    }
+
+    /// <summary>The cat sits between the back and the front of the box.</summary>
+    public static void DrawBoxBack(DrawingContext dc) =>
+        dc.DrawGeometry(CardDark, CardEdge, Quad(new(-38, -40), new(38, -40), new(43, -30), new(-43, -30)));
+
+    public static void DrawBoxFront(DrawingContext dc)
+    {
+        dc.DrawGeometry(CardFlap, CardEdge, Quad(new(-43, -31), new(-38, -40), new(-53, -45), new(-57, -36)));
+        dc.DrawGeometry(CardFlap, CardEdge, Quad(new(43, -31), new(38, -40), new(53, -45), new(57, -36)));
+        dc.DrawRectangle(Card, CardEdge, new Rect(-43, -31, 86, 30));
+        dc.DrawRectangle(Tape, null, new Rect(-6, -30.2, 12, 11));
+        // A paw print
+        dc.DrawEllipse(CardDark, null, new Point(26, -10), 3.4, 2.8);
+        for (int i = -1; i <= 1; i++) dc.DrawEllipse(CardDark, null, new Point(26 + i * 3.6, -15 + Math.Abs(i) * 1.1), 1.4, 1.7);
+    }
+
     public static readonly Size BallBox = new(40, 40);
     public static readonly Point BallOrigin = new(20, 34);
     public static readonly Size BowlBox = new(56, 40);

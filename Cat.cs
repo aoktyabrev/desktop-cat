@@ -5,10 +5,11 @@ namespace DesktopCat;
 
 public enum CatState
 {
-    Idle, Walk, Run, Sit, Groom, Stretch, Sleep, Stalk, Wiggle, Crouch, Air, Land, Bat, Paw, Chase, Kick, Eat, Petted, Dragged
+    Idle, Walk, Run, Sit, Groom, Stretch, Sleep, Stalk, Wiggle, Crouch, Air, Land, Bat, Paw, Chase, Kick, Eat,
+    Scratch, Lounge, Belly, Spin, Box, Petted, Dragged
 }
 
-public enum ParticleKind { Heart, Zed, Text, Spark }
+public enum ParticleKind { Heart, Zed, Text, Spark, Claw }
 
 public sealed class Particle
 {
@@ -29,6 +30,7 @@ public sealed class Cat
 {
     const double ScruffY = -76;          // where the "hand" holds the cat, model units
     const double Gravity = 1900;
+    const double ClawRate = 13;          // speed of sharpening the claws, rad/s
     const double PawRate = 9;            // speed of tapping an icon, rad/s
     const double StanceShare = 0.6;      // part of the step cycle when a paw is on the ground
 
@@ -51,6 +53,7 @@ public sealed class Cat
     // Things on the desktop, null when put away
     public Ball? Ball;
     public Bowl? Bowl;
+    public CardBox? Box;
 
     // The outside world: local time of day and whether anyone is at the computer
     public double Hour = 12;
@@ -63,7 +66,7 @@ public sealed class Cat
             _userAway = value;
         }
     }
-    public bool Purring => (State == CatState.Petted && _petIdle < 1.2) || (State == CatState.Sleep && _petMeter >= 130);
+    public bool Purring => (State == CatState.Petted && _petIdle < 1.2) || (State is CatState.Sleep or CatState.Box or CatState.Belly && _petMeter >= 130 && _petIdle < 3);
 
     /// <summary>What the cat stands on: a window (positive), a row of icons (negative) or the floor (0).</summary>
     public long Support { get; private set; }
@@ -86,11 +89,12 @@ public sealed class Cat
 
     /// <summary>Barely moves: a lower frame rate is enough. The first moments of a state are still
     /// animated in full, because the pose is changing.</summary>
-    public bool IsCalm => _t > 0.7 && State is (CatState.Idle or CatState.Sit or CatState.Groom or CatState.Sleep);
+    public bool IsCalm => _t > 0.7 && State is (CatState.Idle or CatState.Sit or CatState.Groom or CatState.Sleep
+                          or CatState.Lounge or CatState.Belly or CatState.Box);
 
     /// <summary>Quick movement that needs the full frame rate.</summary>
     public bool IsFast => State is CatState.Run or CatState.Stalk or CatState.Wiggle or CatState.Air or CatState.Land or CatState.Bat or CatState.Dragged
-                          or CatState.Chase or CatState.Kick;
+                          or CatState.Chase or CatState.Kick or CatState.Spin;
 
     /// <summary>True while the cat chases the cursor: it must not steal the user's clicks.</summary>
     public bool IgnoresMouse => State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Paw or CatState.Kick
@@ -115,6 +119,10 @@ public sealed class Cat
 
     double _ballFun;             // seconds left in the current game with the ball
     bool _eatPlan, _userAway, _greet;
+    int _hop;                    // jump on the level ground: 1 into the box, 2 out of it
+    int _spinDir, _strokes;
+    double _bellyRub;
+    bool Napping => State == CatState.Sleep || (State == CatState.Box && _t > 8);
 
     bool Night => Hour is >= 23 or < 6;
     bool Morning => Hour is >= 6 and < 9;
@@ -136,6 +144,7 @@ public sealed class Cat
         if (State is CatState.Dragged or CatState.Air) return;
         _begging = true;
         _planned = false;
+        if (State == CatState.Box) { HopOut(); return; }
         bool here = Support == 0 || (_cx > _ground.Left && _cx < _ground.Right && Math.Abs(_cy - Y) < 250 * Scale);
         if (here) GoTo(_cx, run: Math.Abs(_cx - X) > 350 * Scale);
         else PlanJumpDown();
@@ -154,7 +163,8 @@ public sealed class Cat
     {
         if (State is CatState.Dragged or CatState.Air) return;
         Hunger = Math.Max(Hunger, 0.7);
-        if (State == CatState.Sleep) Enter(CatState.Stretch, 1.2); else Enter(CatState.Idle, 0.3);
+        if (State == CatState.Box) HopOut();
+        else if (State == CatState.Sleep) Enter(CatState.Stretch, 1.2); else Enter(CatState.Idle, 0.3);
     }
 
     public void ToggleSleep()
@@ -236,8 +246,8 @@ public sealed class Cat
     void UpdateNeeds(double dt)
     {
         double effort = State is CatState.Run or CatState.Air or CatState.Bat or CatState.Stalk or CatState.Chase ? 4 : 1;
-        Energy = Clamp01(Energy + (State == CatState.Sleep ? dt / 100 : -dt * effort / 600));
-        if (State != CatState.Sleep) Boredom = Clamp01(Boredom + dt / 180);
+        Energy = Clamp01(Energy + (Napping ? dt / 100 : -dt * effort / 600));
+        if (!Napping) Boredom = Clamp01(Boredom + dt / 180);
         if (Bowl is not null && State != CatState.Eat) Hunger = Clamp01(Hunger + dt / 2700);
         Lonely = Clamp01(Lonely + (State == CatState.Petted ? -dt / 8 : dt / 300));
     }
@@ -245,7 +255,7 @@ public sealed class Cat
     bool CursorOverCat()
     {
         double dx = (_cx - X) / Scale * _dir, dy = (_cy - Y) / Scale;
-        double top = State == CatState.Sleep ? -45 : -98;
+        double top = State is CatState.Sleep or CatState.Lounge or CatState.Belly ? -50 : -98;
         return dx > -50 && dx < 62 && dy > top && dy < 6;
     }
 
@@ -259,9 +269,15 @@ public sealed class Cat
         if (_petMeter < 130 && State != CatState.Petted) return;
         _petMeter = Math.Min(_petMeter, 260);
 
-        if (State == CatState.Sleep)
+        if (State is CatState.Sleep or CatState.Box or CatState.Belly)
         {
             Lonely = Clamp01(Lonely - dt / 8);   // purrs without waking up
+            if (State == CatState.Belly && _petIdle < 0.3 && (_bellyRub += dt) > 3)
+            {
+                Say("Цап!");                      // the belly was a trap
+                Enter(CatState.Bat, 1.6);
+                return;
+            }
         }
         else if (State != CatState.Petted)
         {
@@ -300,6 +316,7 @@ public sealed class Cat
         if (s is not (CatState.Walk or CatState.Crouch or CatState.Air or CatState.Paw)) _toyId = 0;
         if (s is not (CatState.Air or CatState.Dragged)) { VX = 0; VY = 0; }
         if (s != CatState.Walk) _eatPlan = false;
+        if (s is not (CatState.Walk or CatState.Crouch or CatState.Air)) _hop = 0;
     }
 
     void Jump(double vx, double vy, bool pounce)
@@ -426,6 +443,12 @@ public sealed class Cat
     /// <summary>Finds where the planned landing point is right now: the window may have moved.</summary>
     bool AimJump()
     {
+        if (_hop != 0)
+        {
+            _jumpY = Y;
+            _jumpX = _hop == 1 ? Box?.X ?? X : _jumpOffset;
+            return _hop == 2 || (BoxReady && Math.Abs(_jumpX - X) < 200 * Scale);
+        }
         if (_toyId != 0)
         {
             if (FindIcon(_toyId) is not DesktopIcon toy) return false;
@@ -484,11 +507,12 @@ public sealed class Cat
             if (_ballFun <= 0) Boredom = Clamp01(Boredom - 0.5);
         }
         if (Ball is not null && Ball.TakeThrown() && Energy > 0.12
-            && State is CatState.Idle or CatState.Walk or CatState.Run or CatState.Sit or CatState.Groom or CatState.Stretch or CatState.Chase)
+            && State is CatState.Idle or CatState.Walk or CatState.Run or CatState.Sit or CatState.Groom or CatState.Stretch or CatState.Chase
+                or CatState.Scratch or CatState.Lounge or CatState.Belly or CatState.Box)
         {
             _ballFun = Math.Max(_ballFun, R(15, 30));
             _begging = false;
-            Enter(CatState.Idle, 0.25);
+            if (State == CatState.Box) HopOut(); else Enter(CatState.Idle, 0.25);
         }
         if (_greet && State == CatState.Sleep) Enter(CatState.Stretch, 1.8);
     }
@@ -529,6 +553,30 @@ public sealed class Cat
         GoTo(x + (fromLeft ? -stand : stand), run: false);
         _targetX = Math.Clamp(x + (fromLeft ? -stand : stand), EdgeLeft, EdgeRight);
         _eatPlan = true;
+    }
+
+    // ---------------------------------------------------------------- box
+
+    bool BoxReady => Support == 0 && Box is { Held: false, Resting: true, Support: 0 } b
+                     && b.X > World.Left && b.X < World.Right && Math.Abs(b.Y - Y) < 3;
+
+    void GoToBox()
+    {
+        double side = Box!.X - X > 0 ? -1 : 1, from = Box.X + side * 85 * Scale;
+        if (from < WallLeft || from > WallRight) from = Box.X - side * 85 * Scale;
+        GoTo(from, run: false);
+        _planned = true;
+        _hop = 1;
+    }
+
+    void HopOut()
+    {
+        double side = X - World.Left < 140 * Scale ? 1 : World.Right - X < 140 * Scale ? -1 : _dir;
+        _hop = 2;
+        _jumpOffset = X + side * 95 * Scale;
+        _toyId = 0;
+        AimJump();
+        Leap();
     }
 
     // ---------------------------------------------------------------- icons
@@ -613,6 +661,7 @@ public sealed class Cat
     {
         _targetX = Math.Clamp(x, MinX, MaxX);
         _eatPlan = false;
+        _hop = 0;
         Enter(run ? CatState.Run : CatState.Walk, 40);
     }
 
@@ -644,6 +693,45 @@ public sealed class Cat
                 if (_petMeter < 130) Emit(dt, 1.7, ParticleKind.Zed);
                 if (!UserAway && (_t > _dur || (_t > 20 && Energy >= 1 && !Night))) Enter(CatState.Stretch, 1.8);
                 break;
+
+            case CatState.Box:
+                if (!BoxReady || Math.Abs(Box!.X - X) > 30 * Scale) { Enter(CatState.Idle, 1); break; }
+                if (Napping && _petMeter < 130) Emit(dt, 1.9, ParticleKind.Zed);
+                if (_greet || (!UserAway && _t > _dur)) HopOut();
+                break;
+
+            case CatState.Lounge:
+                if (Support <= 0 || (!UserAway && _t > _dur)) ChooseNext();
+                break;
+
+            case CatState.Belly:
+                if (_t > _dur) Enter(CatState.Stretch, 1.8);
+                break;
+
+            case CatState.Scratch:
+            {
+                if (_t > _dur) { Enter(CatState.Idle, R(0.5, 1.5)); break; }
+                int strokes = (int)(_t * ClawRate / Math.PI);
+                if (strokes == _strokes || _t < 0.5) break;
+                _strokes = strokes;
+                Particles.Add(new Particle { Kind = ParticleKind.Claw, Life = 2.2, Size = R(0.7, 1.1), X = _dir * (42 + R(-7, 7)), Y = R(0, 3) });
+                break;
+            }
+
+            case CatState.Spin:
+            {
+                if (_t > _dur)
+                {
+                    Boredom = Clamp01(Boredom - 0.3);
+                    Say("?");                   // where did it go
+                    Enter(CatState.Sit, R(3, 6));
+                    break;
+                }
+                _dir = (int)(_t / 0.3) % 2 == 0 ? _spinDir : -_spinDir;
+                VX = _dir * 45 * Scale;
+                Advance(dt);
+                break;
+            }
 
             case CatState.Walk:
             case CatState.Run:
@@ -718,6 +806,12 @@ public sealed class Cat
                 if (TryLand(previousY))
                 {
                     bool pounced = _pouncing;
+                    if (_hop == 1 && BoxReady && Math.Abs(Box!.X - X) < 25 * Scale)
+                    {
+                        X = Box.X;
+                        Enter(CatState.Box, R(20, 60) * (Night || Nap ? 2.5 : 1));
+                        break;
+                    }
                     Enter(CatState.Land, pounced ? 0.18 : 0.3);
                     _pouncing = pounced;
                 }
@@ -870,6 +964,12 @@ public sealed class Cat
             (atPaw.Count > 0 ? 5 * lively : 0, () => PlayWithPaw(atPaw[_rnd.Next(atPaw.Count)])),
             (toSwat.Count > 0 ? 2 * lively : 0, () => PlanSwat(toSwat[_rnd.Next(toSwat.Count)])),
             (Support != 0 ? 1 : 0, PlanJumpDown),
+            // window habits; the tail must not hang over the window's buttons
+            (Support > 0 ? 1.5 * mood : 0, () => { _strokes = 0; Enter(CatState.Scratch, R(2, 4)); }),
+            (Support > 0 && _ground.Right - X > 190 * Scale && X - _ground.Left > 30 * Scale ? 3 : 0, () => Enter(CatState.Lounge, R(12, 35))),
+            (Support == 0 || _ground.Right - _ground.Left > 130 * Scale ? 1 : 0, () => { _bellyRub = 0; Enter(CatState.Belly, R(6, 14)); }),
+            (Energy > 0.35 ? 1.5 * Boredom * mood * room : 0, () => { _spinDir = _dir; Enter(CatState.Spin, R(2.2, 4)); }),
+            (BoxReady ? sleepy > 1 ? 4 : 2 : 0, GoToBox),
             // sudden dash across the desktop
             (Energy > 0.4 ? 2.5 * Boredom * room * mood : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
             // comes to the cursor to ask for attention
@@ -903,6 +1003,11 @@ public sealed class Cat
         CatState.Chase => Math.Abs(VX) > 200 * Scale ? Pose.Run : Pose.Stand,
         CatState.Kick => Pose.Kick,
         CatState.Eat => Pose.Eat,
+        CatState.Scratch => Pose.Scratch,
+        CatState.Lounge => Pose.Lounge,
+        CatState.Belly => Pose.Belly,
+        CatState.Spin => Pose.Spin,
+        CatState.Box => Napping ? Pose.BoxNap : Pose.BoxSit,
         CatState.Air when Swatting => Pose.Swat,
         CatState.Air => _pouncing || VY < -100 * Scale ? Pose.Leap : Pose.Fall,
         CatState.Land => Pose.Land,
@@ -918,7 +1023,8 @@ public sealed class Cat
         {
             CatState.Air or CatState.Land => 20,
             CatState.Dragged or CatState.Bat or CatState.Paw or CatState.Run or CatState.Chase or CatState.Kick => 12,
-            CatState.Sleep or CatState.Stretch => 3.5,
+            CatState.Spin => 14,
+            CatState.Sleep or CatState.Stretch or CatState.Lounge => 3.5,
             _ => 7
         };
         _base.MoveTowards(TargetPose(), 1 - Math.Exp(-dt * rate));
@@ -979,6 +1085,31 @@ public sealed class Cat
                     p[P.FrontNearX] += Math.Clamp((b.X - X) / Scale * _dir - 8, 18, 48) - Pose.Kick[P.FrontNearX];
                     p[P.FrontNearY] += Math.Clamp((b.Y - Y) / Scale - 12, -70, -6) - 22 * (1 - hit) - Pose.Kick[P.FrontNearY];
                 }
+                break;
+            case CatState.Scratch:
+            {
+                double a = Math.Sin(_t * ClawRate) * Clamp01(_t * 2);
+                p[P.FrontNearX] += a * 8;
+                p[P.FrontFarX] -= a * 8;
+                p[P.FrontNearY] -= Math.Max(0, Math.Cos(_t * ClawRate)) * 5;
+                p[P.FrontFarY] -= Math.Max(0, -Math.Cos(_t * ClawRate)) * 5;
+                p[P.ChestY] += Math.Abs(a);
+                break;
+            }
+            case CatState.Lounge:
+                p[P.FrontNearX] += Math.Sin(_t * 1.7) * 3;
+                break;
+            case CatState.Belly:
+                // Kneads the air and rolls from side to side
+                p[P.FrontNearY] += Math.Sin(_t * 4) * 4;
+                p[P.FrontFarY] -= Math.Sin(_t * 4) * 4;
+                p[P.BackNearY] += Math.Sin(_t * 2.3) * 2.5;
+                p[P.BackNearX] += Math.Sin(_t * 1.4) * 3;
+                p[P.BackFarX] += Math.Sin(_t * 1.4 + 0.5) * 3;
+                p[P.HeadTilt] += Math.Sin(_t * 1.4) * 8;
+                break;
+            case CatState.Box when !Napping:
+                p[P.HeadY] += Math.Max(0, Math.Sin(_t * 0.9)) * 13;      // hides and peeks out
                 break;
             case CatState.Eat:
                 p[P.HeadY] += Math.Sin(_t * 11) * 1.3;
@@ -1045,7 +1176,7 @@ public sealed class Cat
 
     void AddGait(Pose p, double dt)
     {
-        double speed = State is CatState.Walk or CatState.Run or CatState.Stalk or CatState.Chase ? Math.Abs(VX) / Scale : 0;
+        double speed = State == CatState.Spin ? 210 : State is CatState.Walk or CatState.Run or CatState.Stalk or CatState.Chase ? Math.Abs(VX) / Scale : 0;
         _gaitAmount += ((speed > 1 ? 1 : 0) - _gaitAmount) * (1 - Math.Exp(-dt * 10));
         bool run = speed > 180;
         double stride = run ? 46 : 24;

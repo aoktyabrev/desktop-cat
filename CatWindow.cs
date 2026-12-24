@@ -14,7 +14,7 @@ namespace DesktopCat;
 public sealed class CatWindow : Window
 {
     // Window size and the ground point inside it, model units
-    const double ModelW = 320, ModelH = 240, OriginX = 160, OriginY = 205;
+    const double ModelW = 320, ModelH = 262, OriginX = 160, OriginY = 205;
 
     sealed class View : FrameworkElement
     {
@@ -85,7 +85,7 @@ public sealed class CatWindow : Window
 
     // ---------------------------------------------------------------- things
 
-    ToyWindow? _ballWindow, _bowlWindow;
+    ToyWindow? _ballWindow, _bowlWindow, _boxWindow;
     long _ballSupportSeen;
     Native.RECT _ballFrame;
 
@@ -119,12 +119,29 @@ public sealed class CatWindow : Window
         ShowToys();
     }
 
+    public event Action<double>? BoxMoved;
+
+    public void SetBox(bool on, double? x)
+    {
+        if (on == (Cat.Box is not null)) return;
+        if (!on) { Cat.Box = null; _boxWindow!.Close(); _boxWindow = null; return; }
+        var box = new CardBox { World = Cat.World, Scale = Cat.Scale, X = x ?? Cat.World.Left + 330 * Cat.Scale, Y = Cat.World.Floor - 1 };
+        Cat.Box = box;
+        _boxWindow = new ToyWindow(box, "Коробка", ToyPainter.BoxBox, ToyPainter.BoxOrigin,
+            dc => { ToyPainter.DrawBoxBack(dc); ToyPainter.DrawBoxFront(dc); }, click: () => { });
+        _boxWindow.Place(Size, 0);
+        ShowToys();
+    }
+
     void ShowToys()
     {
         var v = _hiddenByUser || _covered ? Visibility.Hidden : Visibility.Visible;
         if (_hwnd == IntPtr.Zero) return;
         foreach (var w in new[] { _ballWindow, _bowlWindow })
             if (w is not null && w.Visibility != v) w.Visibility = v;
+        // With the cat inside, the box is a part of the cat's picture
+        var b = Cat.State == CatState.Box ? Visibility.Hidden : v;
+        if (_boxWindow is not null && _boxWindow.Visibility != b) _boxWindow.Visibility = b;
     }
 
     /// <summary>True while a thing is moving and needs every frame.</summary>
@@ -145,6 +162,15 @@ public sealed class CatWindow : Window
             moving |= bowl.Moving;
             if (before && !bowl.Moving) BowlMoved?.Invoke(bowl.X);
         }
+        if (Cat.Box is CardBox box)
+        {
+            bool before = box.Moving;
+            box.Step(dt, Array.Empty<Platform>());
+            _boxWindow!.Place(Size, 0);
+            moving |= box.Moving;
+            if (before && !box.Moving) BoxMoved?.Invoke(box.X);
+        }
+        if (_boxWindow is not null && (Cat.State == CatState.Box) == _boxWindow.IsVisible) ShowToys();
         return moving;
     }
 
@@ -230,7 +256,7 @@ public sealed class CatWindow : Window
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)Cat.X, (int)Cat.Y - 5));
         var a = screen.WorkingArea;
         Cat.World = new Bounds(a.Left, a.Right, a.Top, a.Bottom);
-        foreach (var thing in new Thing?[] { Cat.Ball, Cat.Bowl })
+        foreach (var thing in new Thing?[] { Cat.Ball, Cat.Bowl, Cat.Box })
             if (thing is not null) thing.World = AreaAt(thing.X, thing.Y);
         var time = DateTime.Now.TimeOfDay;
         Cat.Hour = time.TotalHours;

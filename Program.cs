@@ -57,6 +57,8 @@ static class Program
             window.Show();
             window.HasBall = settings.Ball;
             window.SetBowl(settings.Bowl, settings.BowlX);
+            window.SetBox(settings.Box, settings.BoxX);
+            window.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
             window.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
         };
         int code = app.Run();

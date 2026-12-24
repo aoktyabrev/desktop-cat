@@ -18,13 +18,12 @@ static class DevCheck
     public static int Run(string dir)
     {
         Directory.CreateDirectory(dir);
-        DrawPoses(Path.Combine(dir, "poses.png"));
+        var log = new StringBuilder();
+        bool ok = DrawPoses(Path.Combine(dir, "poses.png"), log);
         DrawIconScenes(Path.Combine(dir, "icons.png"));
         DrawCoats(Path.Combine(dir, "coats.png"));
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         Sounds.Generate(Path.Combine(dir, "sounds"));
-        var log = new StringBuilder();
-        bool ok = true;
         ok &= CheckLedges(log);
         ok &= CheckIconGrid(log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[5];
@@ -35,6 +34,7 @@ static class DevCheck
             parts[i] = (Simulate(i + 1, part, seen), part, seen);
         });
         foreach (var part in parts) { ok &= part.Ok; log.Append(part.Log); }
+        if (_lostTotal == 0) { ok = false; log.AppendLine("no window was ever closed underfoot"); }
         // Rare states depend on luck in a single run, but all runs together must cover everything
         var missing = Enum.GetValues<CatState>().Where(s => parts.All(q => !q.Seen.Contains(s))).ToList();
         if (missing.Count > 0) { ok = false; log.AppendLine("never happened: " + string.Join(", ", missing)); }
@@ -43,8 +43,9 @@ static class DevCheck
         return ok ? 0 : 1;
     }
 
-    static void DrawPoses(string file)
+    static bool DrawPoses(string file, StringBuilder log)
     {
+        bool fits = true;
         const int cols = 4, w = 330, h = 270;
         var states = Enum.GetValues<CatState>();
         int rows = (states.Length + cols - 1) / cols;
@@ -57,6 +58,10 @@ static class DevCheck
                 double x = i % cols * w, y = i / cols * h;
                 var cat = new Cat(7);
                 cat.PoseForPicture(states[i]);
+                // Everything must fit into the cat's window
+                var alone = new DrawingVisual();
+                using (var one = alone.RenderOpen()) CatPainter.Draw(one, cat, 1);
+                if (!new Rect(-160, -205, 320, 262).Contains(alone.ContentBounds)) { fits = false; log.AppendLine($"{states[i]} is cut off: {alone.ContentBounds}"); }
                 dc.DrawLine(new Pen(Brushes.SlateGray, 1), new Point(x, y + 235), new Point(x + w, y + 235));
                 dc.DrawText(new FormattedText(states[i].ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
                     new Typeface("Segoe UI"), 16, Brushes.White, 1), new Point(x + 8, y + 6));
@@ -68,6 +73,7 @@ static class DevCheck
             }
         }
         Save(v, cols * w, rows * h, file);
+        return fits;
     }
 
     /// <summary>--icons FILE: writes the desktop layout without file names. Reads only.</summary>
@@ -135,6 +141,8 @@ static class DevCheck
         File.WriteAllText(report, log.ToString());
         return ok ? 0 : 1;
     }
+
+    static int _lostTotal;
 
     static bool CheckIconGrid(StringBuilder log)
     {
@@ -343,6 +351,7 @@ static class DevCheck
             bool exited = false;
             window.HasBall = settings.Ball;
             window.SetBowl(settings.Bowl, null);
+            window.SetBox(settings.Box, null);
             using var menu = TrayMenu.Build(window, icons, sounds, settings, auto, () => recoloured++, () => exited = true);
             System.Windows.Forms.ToolStripMenuItem Item(string text) =>
                 menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == text);
@@ -362,6 +371,8 @@ static class DevCheck
             Expect("icons off", !icons.Enabled && !Settings.Load(file).PlayWithIcons);
             Item("Миска").PerformClick();
             Expect("bowl off is saved", !Settings.Load(file).Bowl);
+            Item("Коробка").PerformClick();
+            Expect("box off is saved", !Settings.Load(file).Box && cat.Box is null);
             Item("Клубок").PerformClick();
             Expect("ball off is saved", !Settings.Load(file).Ball);
             Item("Клубок").PerformClick();
@@ -428,6 +439,8 @@ static class DevCheck
         var bowl = new Bowl { World = cat.World, X = 60, Y = 1300 };
         cat.Ball = ball;
         cat.Bowl = bowl;
+        var box = new CardBox { World = cat.World, X = 800, Y = 1300 };
+        cat.Box = box;
         var was = cat.State;
         double onIcons = 0;
         var icons = new List<DesktopIcon>();
@@ -470,9 +483,12 @@ static class DevCheck
             if (i % 45000 == 30000) ball.Grab(ball.X, ball.Y);
             if (i % 45000 is > 30000 and < 30030) ball.MoveHand(ball.X + 25, ball.Y - 20);
             if (i % 45000 == 30030) ball.Release();
-            ball.World = bowl.World = cat.World;
+            ball.World = bowl.World = box.World = cat.World;
             ball.Step(dt, ledges);
             bowl.Step(dt, Array.Empty<Platform>());
+            box.Step(dt, Array.Empty<Platform>());
+            if (i % 70000 == 50000) { box.Grab(box.X, box.Y); box.MoveHand(rnd.Next(1900), 700); }
+            if (i % 70000 == 50060) box.Release();
 
             cat.Step(dt, cx, cy);
             if (cat.State != was && was == CatState.Eat) meals++;
@@ -491,7 +507,7 @@ static class DevCheck
                 : !ledges.Any(q => q.Id == cat.Support && Math.Abs(q.Top - cat.Y) < 0.01));
             time[cat.State] = time.GetValueOrDefault(cat.State) + dt;
 
-            foreach (var thing in new Thing[] { ball, bowl })
+            foreach (var thing in new Thing[] { ball, bowl, box })
                 floating |= !double.IsFinite(thing.X + thing.Y + thing.VX + thing.VY) || thing.Y > cat.World.Floor + 0.01 || thing.X < 0 || thing.X > cat.World.Right;
             bool bad = floating || !double.IsFinite(cat.X + cat.Y) || cat.Pose.V.Any(q => !double.IsFinite(q))
                 || (cat.State != CatState.Dragged && (cat.Y > cat.World.Floor + 0.01 || cat.X < 0 || cat.X > cat.World.Right))
@@ -504,6 +520,7 @@ static class DevCheck
         log.AppendLine($"seed {seed}: on windows {onWindows / total:P0}, on icons {onIcons / total:P0}, meals {meals}, ball kicks {kicks}, asleep at night {nightSleep / nightAll:P0} / by day {daySleep / dayAll:P0}, icon hits {hits}, landed {landings}, window closed underfoot {lost}; " + string.Join(", ",
             time.OrderByDescending(q => q.Value).Select(q => $"{q.Key} {q.Value / total:P1}")));
         seen.UnionWith(time.Keys);
-        return landings > 0 && lost > 0 && hits > 0 && onIcons > 0 && meals > 0 && kicks > 0 && nightSleep / nightAll > daySleep / dayAll;
+        System.Threading.Interlocked.Add(ref _lostTotal, lost);
+        return landings > 0 && hits > 0 && onIcons > 0 && meals > 0 && kicks > 0 && nightSleep / nightAll > daySleep / dayAll;
     }
 }

@@ -17,6 +17,8 @@ public sealed class Settings
     public bool Ball { get; set; } = true;
     public bool Bowl { get; set; } = true;
     public double? BowlX { get; set; }
+    public bool Box { get; set; } = true;
+    public double? BoxX { get; set; }
 
     string _file = "";
 

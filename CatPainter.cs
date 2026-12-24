@@ -36,6 +36,7 @@ public static class CatPainter
         var p = cat.Pose;
         double f = Math.Abs(cat.Facing) < 0.15 ? 0.15 * (cat.Facing < 0 ? -1 : 1) : cat.Facing;
 
+        if (cat.State == CatState.Box) ToyPainter.DrawBoxBack(dc);
         dc.PushTransform(new RotateTransform(cat.DragAngle, 0, -76));
         dc.PushTransform(new ScaleTransform(f, 1));
         dc.PushTransform(new RotateTransform(p[P.Rot], 0, -35));
@@ -44,6 +45,7 @@ public static class CatPainter
         dc.Pop();
         dc.Pop();
 
+        if (cat.State == CatState.Box) ToyPainter.DrawBoxFront(dc);
         foreach (var q in cat.Particles) DrawParticle(dc, q, pixelsPerDip);
     }
 
@@ -80,12 +82,13 @@ public static class CatPainter
         dc.DrawGeometry(null, Stroke(Coat.Fur, 20), neck);
         dc.DrawGeometry(Coat.Fur, null, body);
         dc.PushClip(body);
-        DrawBodyMarks(dc, hip, hr, chest, cr);
+        bool onBack = p[P.Roll] > 0.5;
+        DrawBodyMarks(dc, hip, hr, chest, cr, onBack);
         dc.Pop();
 
         DrawLeg(dc, backNear, 10.5, Coat.Fur, Coat.Paw, 0);
         if (!pawUp) DrawLeg(dc, frontNear, 9.5, Coat.Fur, Coat.Paw, 0);
-        DrawThigh(dc, thigh, hr);
+        if (!onBack) DrawThigh(dc, thigh, hr);
 
         if (curled) DrawTail(dc, cat, p, hip, hr);
         DrawHead(dc, cat, p, head);
@@ -117,11 +120,11 @@ public static class CatPainter
         return Geometry.Combine(ends, g, GeometryCombineMode.Union, null);
     }
 
-    static void DrawBodyMarks(DrawingContext dc, Point hip, double hr, Point chest, double cr)
+    static void DrawBodyMarks(DrawingContext dc, Point hip, double hr, Point chest, double cr, bool onBack)
     {
         Vector u = chest - hip;
         u /= Math.Max(u.Length, 0.01);
-        Vector up = new(u.Y, -u.X);
+        Vector up = onBack ? new(-u.Y, u.X) : new(u.Y, -u.X);
         Point mid = hip + (chest - hip) / 2;
 
         // Light belly and chest
@@ -175,13 +178,13 @@ public static class CatPainter
         Point c = hip + new Vector(-hr * 0.75, -hr * 0.2);
         double angle = p[P.TailAngle];
         pts.Add(c);
-        bool grounded = cat.State is not (CatState.Air or CatState.Dragged);
+        double limit = cat.State is CatState.Air or CatState.Dragged ? 1e9 : -4.5 + p[P.Drop];
         for (int i = 0; i < n; i++)
         {
             double s = (i + 1.0) / n;
             double a = (angle + Math.Sin(cat.Time * 2.3 - i * 0.42) * p[P.TailSway] * s * 2) * Math.PI / 180;
             c += new Vector(Math.Cos(a), -Math.Sin(a)) * 5.4;
-            if (grounded && c.Y > -4.5) c.Y = -4.5;
+            if (c.Y > limit) c.Y = limit;
             pts.Add(c);
             angle = Math.Min(angle + p[P.TailCurl], 362);   // never curls into a knot
         }
@@ -311,6 +314,10 @@ public static class CatPainter
                 dc.DrawText(t, o);
                 break;
             }
+            case ParticleKind.Claw:
+                for (int i = -1; i <= 1; i++)
+                    dc.DrawLine(Stroke(White, 1.1), new Point(q.X + i * 3.2 + 3, q.Y), new Point(q.X + i * 3.2 - 3, q.Y + 9 * q.Size));
+                break;
             case ParticleKind.Spark:
             {
                 double len = Math.Max(Math.Sqrt(q.VX * q.VX + q.VY * q.VY), 0.01), s = 5 * q.Size * left;

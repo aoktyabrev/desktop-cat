@@ -64,6 +64,7 @@ static class TrayMenu
         Toggle("Запрыгивать на окна", settings.ClimbWindows, v => window.ClimbWindows = settings.ClimbWindows = v);
         Toggle("Клубок", settings.Ball, v => window.HasBall = settings.Ball = v);
         bowl = Toggle("Миска", settings.Bowl, v => window.SetBowl(settings.Bowl = v, settings.BowlX));
+        Toggle("Коробка", settings.Box, v => window.SetBox(settings.Box = v, settings.BoxX));
         var toys = Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
         // Off at every start: the user's layout is touched only on request
         var push = new Forms.ToolStripMenuItem("Сдвигать иконки по-настоящему") { CheckOnClick = true };
