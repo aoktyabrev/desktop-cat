@@ -51,3 +51,7 @@ C#, WinForms, Direct2D и DirectComposition через [Vortice](https://github.
 ## Звуки
 
 Записи с [freesound.org](https://freesound.org/), лицензия Creative Commons 0. Авторы перечислены в [assets/CREDITS.txt](assets/CREDITS.txt).
+
+## Лицензия
+
+Код распространяется по лицензии [MIT](LICENSE).
