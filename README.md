@@ -15,9 +15,16 @@
 
 ## Запуск
 
-Нужны Windows 10 или 11 (x64) и [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0). Проверялось на Windows 11.
+Нужна Windows 10 или 11 (x64), проверялось на Windows 11. Скачайте один файл со [страницы релизов](https://github.com/aoktyabrev/desktop-cat/releases/latest) и запустите:
 
-Для сборки понадобится .NET 9 SDK:
+- `DesktopCat.exe` работает сразу, ничего устанавливать не нужно;
+- `DesktopCat-needs-dotnet9.exe` намного меньше, но требует [.NET 9 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/9.0).
+
+У программы нет цифровой подписи, поэтому Windows может показать предупреждение SmartScreen.
+
+## Сборка
+
+Понадобится .NET 9 SDK:
 
 ```
 dotnet publish -c Release -r win-x64 --self-contained false -p:PublishSingleFile=true -p:DebugType=embedded -o publish
