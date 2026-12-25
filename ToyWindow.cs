@@ -13,6 +13,13 @@ public sealed class ToyWindow : Overlay
     readonly Action _click;
     Native.POINT _press;
     (int X, int Y, double Look, double Scale) _shown;
+    Brush _shownLight = Canvas.White;
+    double _shownShadow;
+
+    /// <summary>Light of the wallpaper around the thing, and how dark its shadow is.</summary>
+    public Brush Light { get; set; } = Canvas.White;
+    public double Shadow { get; set; }
+    public Thing Thing => _thing;
 
     public ToyWindow(Thing thing, string title, Size model, Point origin, Action<Canvas> paint, Action click) : base(title) =>
         (_thing, _model, _origin, _paint, _click) = (thing, model, origin, paint, click);
@@ -25,17 +32,21 @@ public sealed class ToyWindow : Overlay
         double scale = _thing.Scale = size * Dpi;
         int x = (int)Math.Round(_thing.X - _origin.X * scale), y = (int)Math.Round(_thing.Y - _origin.Y * scale);
         var now = (x, y, look, scale);
-        if (now == _shown) return;
-        if (look == _shown.Look && scale == _shown.Scale) Native.Move(Handle, x, y);
+        bool same = Light == _shownLight && Shadow == _shownShadow;
+        if (now == _shown && same) return;
+        if (same && look == _shown.Look && scale == _shown.Scale) Native.Move(Handle, x, y);
         else Present(x, y, (int)Math.Ceiling(_model.Width * scale), (int)Math.Ceiling(_model.Height * scale), dc =>
         {
             dc.PushScale(scale, scale);
             dc.PushTranslate(_origin.X, _origin.Y);
+            if (Shadow > 0.02) ToyPainter.DrawShadow(dc, _model.Width * 0.42, Shadow);
+            dc.Light = Light;
             _paint(dc);
+            dc.Light = Canvas.White;
             dc.Pop();
             dc.Pop();
         });
-        _shown = now;
+        (_shown, _shownLight, _shownShadow) = (now, Light, Shadow);
     }
 
     /// <summary>Takes the mouse only over the thing itself.</summary>
@@ -63,6 +74,17 @@ public sealed class ToyWindow : Overlay
 
 public static class ToyPainter
 {
+    static readonly Ramp Shade = new((0, B("#0A0F1C"), 0.62), (0.5, B("#0A0F1C"), 0.4), (1, B("#0A0F1C"), 0));
+
+    /// <summary>Soft shadow on the ground under a cat or a thing; the origin is where it stands.</summary>
+    public static void DrawShadow(Canvas dc, double width, double dark)
+    {
+        var c = new Point(0, -2);
+        dc.PushOpacity(Math.Min(1, dark), new Rect(-width, -9, width * 2, 14));
+        dc.ShadeRound(Shade, c, width, 5.5, new EllipseGeometry(c, width, 5.5));
+        dc.Pop();
+    }
+
     static Brush B(string hex) => new(hex);
     static Pen Line(string hex, double w) => new(B(hex), w);
 

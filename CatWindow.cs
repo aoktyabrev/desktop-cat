@@ -14,6 +14,10 @@ public sealed class CatWindow(Cat cat, string title) : Overlay(title)
     /// <summary>A fullscreen program occupies the monitor where the cat is.</summary>
     public bool Covered { get; set; }
 
+    /// <summary>Light of the wallpaper around the cat, and how dark its shadow is.</summary>
+    public Brush Light { get; set; } = Canvas.White;
+    public double Shadow { get; set; }
+
     double _last, _next;
     Native.POINT _pressPoint;
 
@@ -42,6 +46,8 @@ public sealed class CatWindow(Cat cat, string title) : Overlay(title)
         {
             dc.PushTranslate(Cat.X - ix, Cat.Y - iy);      // keeps slow walking smooth between whole pixels
             dc.PushScale(k, k);
+            if (Shadow > 0.02) ToyPainter.DrawShadow(dc, Cat.State is CatState.Sleep or CatState.Belly or CatState.Lounge ? 46 : Cat.State == CatState.Box ? 52 : 38, Shadow);
+            dc.Light = Light;
             CatPainter.Draw(dc, Cat);
             dc.Pop();
             dc.Pop();

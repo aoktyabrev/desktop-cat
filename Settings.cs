@@ -21,6 +21,11 @@ public sealed class Settings
     public double? BowlX { get; set; }
     public bool Box { get; set; } = true;
     public double? BoxX { get; set; }
+    public bool Backdrop { get; set; }
+    public Season Season { get; set; }
+    public Weather Weather { get; set; }
+    public DayPart DayPart { get; set; }
+    public Town? Town { get; set; }
 
     string _file = "";
 
@@ -35,6 +40,7 @@ public sealed class Settings
         s._file = file;
         s.Size = double.IsFinite(s.Size) ? Math.Clamp(s.Size, 0.5, 3) : 1.3;
         s.Volume = double.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0, 1) : 0.08;
+        if (s.Town is Town t && !(t.Name is not null && Math.Abs(t.Latitude) <= 90 && Math.Abs(t.Longitude) <= 180)) s.Town = null;
         return s;
     }
 

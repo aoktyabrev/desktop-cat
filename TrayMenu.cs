@@ -84,6 +84,41 @@ static class TrayMenu
         Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
         menu.Items.Add(new Forms.ToolStripSeparator());
 
+        bool ChooseTown()
+        {
+            if (TownDialog.Ask() is not Town t) return false;
+            home.Scene.Town = settings.Town = t;
+            return true;
+        }
+
+        // The living wallpaper and what to show in it
+        var look = new System.Collections.Generic.List<Forms.ToolStripMenuItem>();
+        Toggle("Живые обои", settings.Backdrop, v =>
+        {
+            home.HasBackdrop = settings.Backdrop = v;
+            foreach (var i in look) i.Visible = v;
+        });
+        look.Add(Choice("Время года", new[] { ("По календарю", Season.Auto), ("Зима", Season.Winter), ("Весна", Season.Spring), ("Лето", Season.Summer), ("Осень", Season.Autumn) },
+            () => settings.Season, v => home.Scene.SeasonChoice = settings.Season = v));
+        look.Add(Choice("Время суток", new[] { ("Настоящее", DayPart.Auto), ("Рассвет", DayPart.Dawn), ("День", DayPart.Day), ("Закат", DayPart.Dusk), ("Ночь", DayPart.Night) },
+            () => settings.DayPart, v => home.Scene.DayChoice = settings.DayPart = v));
+        look.Add(Choice("Погода", new[] { ("Настоящая", Weather.Real), ("Меняется сама", Weather.Auto), ("Ясно", Weather.Clear), ("Облачно", Weather.Cloudy), ("Снег или дождь", Weather.Wet) },
+            () => settings.Weather, v =>
+            {
+                if (v == Weather.Real && settings.Town is null && !ChooseTown()) return;
+                home.Scene.WeatherChoice = settings.Weather = v;
+            }));
+        var town = new Forms.ToolStripMenuItem("Город…", null, (_, _) =>
+        {
+            if (!ChooseTown()) return;
+            home.Scene.WeatherChoice = settings.Weather = Weather.Real;
+            settings.Save();
+        });
+        menu.Items.Add(town);
+        look.Add(town);
+        foreach (var i in look) i.Visible = settings.Backdrop;
+        menu.Items.Add(new Forms.ToolStripSeparator());
+
         var start = new Forms.ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => autostart.Enabled = !autostart.Enabled);
         menu.Items.Add(start);
         var hide = menu.Items.Add("Спрятать", null, (_, _) => home.HiddenByUser = !home.HiddenByUser);
@@ -93,6 +128,7 @@ static class TrayMenu
         {
             sleep.Text = home.Cats.All(q => q.State == CatState.Sleep) ? "Разбудить" : "Уложить спать";
             start.Checked = autostart.Enabled;
+            town.Text = settings.Town is not Town t ? "Город…" : home.Weather.For(t) is WeatherReport r ? $"Город: {t.Name}, {r.Words}" : $"Город: {t.Name}";
             hide.Text = home.HiddenByUser ? "Показать" : "Спрятать";
         };
         return menu;

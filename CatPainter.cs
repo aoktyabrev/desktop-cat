@@ -40,6 +40,7 @@ public static class CatPainter
         dc.Pop();
 
         if (cat.State == CatState.Box) ToyPainter.DrawBoxFront(dc);
+        dc.Light = Canvas.White;        // words and hearts shine by themselves
         foreach (var q in cat.Particles) DrawParticle(dc, q);
     }
 

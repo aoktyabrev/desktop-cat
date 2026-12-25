@@ -6,3 +6,7 @@ meow2.wav  cat-meow-annoyed    steprock     https://freesound.org/people/steproc
 ask.wav    cat meow            tuberatanka  https://freesound.org/people/tuberatanka/sounds/110011/
 chirp.wav  Cat trill 4         MBPL         https://freesound.org/people/MBPL/sounds/668825/
 purr.wav   Cat purr.wav        Trautwein    https://freesound.org/people/Trautwein/sounds/260881/
+
+Pictures of the living wallpaper (assets/scene) were rendered for this program in Blender. Models and textures in them
+are from Poly Haven (https://polyhaven.com/), all Creative Commons 0:
+fir_sapling_medium, fir_tree_01, rock_07, dry_branches_medium_01, snow_02, bark_willow, bark_brown_02

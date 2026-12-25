@@ -21,6 +21,9 @@ static class Program
         if (args.Length == 2 && args[0] == "--check-menu") return DevCheck.CheckMenu(args[1]);
         if (args.Length == 2 && args[0] == "--icons") return DevCheck.DumpIcons(args[1]);
 
+        if (args.Length == 2 && args[0] == "--scenes") return DevCheck.DrawScenes(args[1]);
+        if (args.Length == 2 && args[0] == "--backdrop") return DevCheck.TryBackdrop(args[1]);
+
         using var mutex = new Mutex(true, "DesktopCat.SingleInstance", out bool first);
         if (!first) return 0;
 
@@ -53,6 +56,9 @@ static class Program
         home.HasBall = settings.Ball;
         home.SetBowl(settings.Bowl, settings.BowlX);
         home.SetBox(settings.Box, settings.BoxX);
+        (home.Scene.SeasonChoice, home.Scene.WeatherChoice, home.Scene.DayChoice) = (settings.Season, settings.Weather, settings.DayPart);
+        home.Scene.Town = settings.Town;
+        home.HasBackdrop = settings.Backdrop;
         home.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
         home.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
         Forms.Application.Run();

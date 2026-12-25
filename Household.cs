@@ -29,6 +29,7 @@ public sealed class Household : IDisposable
     {
         var w = new CatWindow(cat, title);
         cat.Sounded += s => Sounds?.Play(s, voice);
+        cat.IconHit += id => { if (id == Cat.PreyId) Scene.Caught(); };
         w.MenuRequested += () => MenuRequested?.Invoke();
         _cats.Add(w);
         return w;
@@ -74,6 +75,8 @@ public sealed class Household : IDisposable
     public void Dispose()
     {
         _frames?.Dispose();
+        _backdrop?.Dispose();
+        Weather.Dispose();
         foreach (var w in new[] { _ballWindow, _bowlWindow, _boxWindow }) w?.Dispose();
         foreach (var w in _cats) w.Dispose();
     }
@@ -196,6 +199,94 @@ public sealed class Household : IDisposable
         return moving;
     }
 
+    // ---------------------------------------------------------------- living wallpaper
+
+    /// <summary>The world in the wallpaper; it lives only while the wallpaper is on.</summary>
+    public Scene Scene { get; } = new();
+    public RealWeather Weather { get; } = new();
+    Backdrop? _backdrop;
+    bool _backdropCovered;
+    double _lastScene, _nextScene;
+    List<Ledges.Win> _windows = new();
+
+    public bool HasBackdrop
+    {
+        get => _backdrop is not null;
+        set
+        {
+            if (value == HasBackdrop) return;
+            if (value) { _backdrop = new Backdrop(Scene); _backdropCovered = false; _backdrop.Attach(); return; }
+            _backdrop!.Dispose();
+            _backdrop = null;
+            _nextLedgeCheck = 0;            // the branches are gone at once
+            ShareScene();
+        }
+    }
+
+    bool SeesDesktop(double x, double y) => !_windows.Exists(w => x > w.Left && x < w.Right && y > w.Top && y < w.Bottom);
+
+    /// <summary>What the cats notice in the wallpaper, unless a window hides it.</summary>
+    void ShareScene()
+    {
+        bool on = _backdrop is { Alive: true } && !_backdropCovered;
+        foreach (var w in _cats)
+        {
+            bool here = on && w.Cat.World == AreaOfScene;
+            var prey = here ? Scene.Target(w.Cat.Scale) : null;
+            w.Cat.Prey = prey is DesktopIcon p && SeesDesktop(p.CenterX, p.CenterY) ? p : null;
+            w.Cat.FireX = here && Scene.Fire > 0.5 && SeesDesktop(Scene.FireX, Scene.Floor - 20) ? Scene.FireX : null;
+            w.Cat.BadWeather = here && Scene.Fall > 0.4;
+        }
+    }
+
+    Bounds AreaOfScene;
+
+    /// <summary>In front of the wallpaper the cats and their things are lit by its sky and fire and cast shadows;
+    /// on a window they look as usual.</summary>
+    void LightEverything(double dt)
+    {
+        bool on = _backdrop is { Alive: true } && !_backdropCovered;
+        double k = Math.Min(1, dt * 5);
+        (Brush Light, double Shadow) At(double x, double y, Bounds world, bool stands, double shadow)
+        {
+            bool here = on && world == AreaOfScene && SeesDesktop(x, y - 25);
+            double dark = shadow + ((here && stands ? Scene.ShadowDepth : 0) - shadow) * k;
+            return (here ? Scene.LightAt(x, y) : Canvas.White, dark < 0.02 ? 0 : Math.Round(dark, 2));
+        }
+        foreach (var w in _cats)
+            (w.Light, w.Shadow) = At(w.Cat.X, w.Cat.Y, w.Cat.World, w.Cat.State is not (CatState.Air or CatState.Dragged), w.Shadow);
+        foreach (var w in new[] { _ballWindow, _bowlWindow, _boxWindow })
+            if (w is not null) (w.Light, w.Shadow) = At(w.Thing.X, w.Thing.Y, w.Thing.World, w.Thing.Resting && !w.Thing.Held, w.Shadow);
+    }
+
+    /// <summary>About 30 pictures a second while the desktop is seen, none while windows cover it.
+    /// Returns the wanted interval in milliseconds.</summary>
+    int StepScene(double now)
+    {
+        if (_backdrop is null || _backdropCovered) return 500;
+        if (now < _nextScene) return 33;
+        double dt = Math.Min(now - _lastScene, 0.1);
+        _lastScene = now;
+        _nextScene = now + 0.027;
+        if (Scene.WeatherChoice == DesktopCat.Weather.Real) Weather.Refresh(Scene.Town);
+        Scene.Report = Weather.For(Scene.Town);
+        Scene.Step(dt, DateTime.Now, _cats.FindAll(q => q.Visible).ConvertAll(q => q.Cat));
+        ShareScene();
+        if (_backdrop.Alive) _backdrop.Paint();
+        return 33;
+    }
+
+    void RefreshBackdrop()
+    {
+        if (_backdrop is null || Forms.Screen.PrimaryScreen is not { } screen) return;
+        _backdrop.Attach();                 // also after a restart of Explorer or a new resolution
+        var a = screen.WorkingArea;
+        AreaOfScene = new Bounds(a.Left, a.Right, a.Top, a.Bottom);
+        _backdropCovered = Native.IsFullscreenOn(screen.Bounds)
+            || Native.AppWindows().Exists(w => w.Frame.Left <= a.Left && w.Frame.Top <= a.Top && w.Frame.Right >= a.Right && w.Frame.Bottom >= a.Bottom);
+        if (_backdropCovered) ShareScene();
+    }
+
     static Bounds AreaAt(double x, double y, out bool covered)
     {
         var screen = Forms.Screen.FromPoint(new System.Drawing.Point((int)x, (int)y - 5));
@@ -224,13 +315,14 @@ public sealed class Household : IDisposable
             _nextWorldCheck = now + 0.5;
             RefreshWorld();
         }
-        int wait = 500;
+        int wait = StepScene(now);
         bool purring = false;
         if (!_hiddenByUser)
         {
             UpdateLedges(now);
             Native.GetCursorPos(out var c);
             bool toys = (_ballWindow?.Visible ?? false) || (_bowlWindow?.Visible ?? false) || (_boxWindow?.Visible ?? false);
+            LightEverything(dt);
             if (toys && StepToys(Math.Min(dt, 0.05))) wait = 16;
             foreach (var w in _cats)
             {
@@ -276,9 +368,11 @@ public sealed class Household : IDisposable
 
         var windows = new List<Ledges.Win>();
         foreach (var (h, f) in Native.AppWindows()) windows.Add(new(h, f.Left, f.Top, f.Right, f.Bottom));
+        _windows = windows;
         var icons = Icons is { Enabled: true } ? Ledges.VisibleIcons(Icons.Icons, windows) : new List<DesktopIcon>();
         var solid = new List<Ledges.Win>(windows);
         solid.AddRange(Ledges.IconRows(icons));      // icons lie below all windows
+        if (_backdrop is { Alive: true }) solid.AddRange(Scene.Perches());
         foreach (var w in _cats)
         {
             var cat = w.Cat;
@@ -307,6 +401,7 @@ public sealed class Household : IDisposable
         if (_ball is not null) _ball.World = AreaAt(_ball.X, _ball.Y, out _ballCovered);
         if (_bowl is not null) _bowl.World = AreaAt(_bowl.X, _bowl.Y, out _bowlCovered);
         if (_box is not null) _box.World = AreaAt(_box.X, _box.Y, out _boxCovered);
+        RefreshBackdrop();
         UpdateVisibility();
     }
 

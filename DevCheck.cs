@@ -9,7 +9,7 @@ namespace DesktopCat;
 
 /// <summary>DesktopCat.exe --check DIR: draws every pose to poses.png and runs hours of
 /// simulated life without a window, writing the result to report.txt.</summary>
-static class DevCheck
+static partial class DevCheck
 {
     public static int Run(string dir)
     {
@@ -23,6 +23,9 @@ static class DevCheck
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         ok &= DrawTurns(Path.Combine(dir, "turn.png"), log);
         ok &= CheckLedges(log);
+        ok &= CheckScene(log);
+        ok &= CheckWeather(log);
+        ok &= CheckScreens(log);
         ok &= CheckIconRows(log);
         ok &= DrawPair(Path.Combine(dir, "pair.png"), log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[8];
@@ -350,6 +353,19 @@ static class DevCheck
             Item("Коробка").PerformClick();
             Expect("box off is saved", !Settings.Load(file).Box && cat.Box is null);
             Expect("nothing in the menu moves icons", !menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Any(q => q.Text!.Contains("Сдвигать") || q.Text.Contains("на место")));
+            Expect("wallpaper is off at first", !window.HasBackdrop && !Item("Погода").Available);
+            Pick("Время года", "Осень");
+            Pick("Время суток", "Ночь");
+            Pick("Погода", "Ясно");
+            Expect("wallpaper choices", window.Scene is { SeasonChoice: Season.Autumn, DayChoice: DayPart.Night, WeatherChoice: Weather.Clear }
+                && Settings.Load(file) is { Season: Season.Autumn, DayPart: DayPart.Night, Weather: Weather.Clear });
+            settings.Town = new Town("Проверка", 50, 30);
+            Pick("Погода", "Настоящая");
+            Expect("real weather and town are saved", window.Scene.WeatherChoice == Weather.Real && Settings.Load(file) is { Weather: Weather.Real, Town: { Name: "Проверка", Latitude: 50, Longitude: 30 } });
+            Item("Живые обои").PerformClick();
+            Expect("wallpaper on", window.HasBackdrop && Settings.Load(file).Backdrop && Item("Погода").Available);
+            Item("Живые обои").PerformClick();
+            Expect("wallpaper off", !window.HasBackdrop && !Settings.Load(file).Backdrop);
             Item("Клубок").PerformClick();
             Expect("ball off is saved", !Settings.Load(file).Ball);
             Item("Клубок").PerformClick();

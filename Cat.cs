@@ -57,6 +57,12 @@ public sealed partial class Cat
     public Bowl? Bowl;
     public CardBox? Box;
 
+    // Living wallpaper: something small in the air to hunt, a fire to lie by, snow or rain
+    public const long PreyId = long.MaxValue;
+    public DesktopIcon? Prey;
+    public double? FireX;
+    public bool BadWeather;
+
     // The outside world: local time of day and whether anyone is at the computer
     public double Hour = 12;
     public bool UserAway
@@ -125,7 +131,7 @@ public sealed partial class Cat
 
     long _throwSeen;
     double _ballFun;             // seconds left in the current game with the ball
-    bool _eatPlan, _userAway, _greet;
+    bool _eatPlan, _firePlan, _preySeen, _userAway, _greet;
     int _hop;                    // jump on the level ground: 1 into the box, 2 out of it
     int _spinDir, _strokes;
     double _bellyRub;
@@ -324,7 +330,7 @@ public sealed partial class Cat
         if (s is not (CatState.Walk or CatState.Run or CatState.Crouch)) _planned = false;
         if (s is not (CatState.Walk or CatState.Crouch or CatState.Air or CatState.Paw)) _toyId = 0;
         if (s is not (CatState.Air or CatState.Dragged)) { VX = 0; VY = 0; }
-        if (s != CatState.Walk) _eatPlan = false;
+        if (s != CatState.Walk) _eatPlan = _firePlan = false;
         if (s is not (CatState.Walk or CatState.Run or CatState.Idle or CatState.Crouch or CatState.Air or CatState.Land)) _visit = Visit.None;
         if (s is not (CatState.Walk or CatState.Crouch or CatState.Air)) _hop = 0;
     }
@@ -516,6 +522,9 @@ public sealed partial class Cat
             if (Ball is null) _ballFun = 0;
             if (_ballFun <= 0) Boredom = Clamp01(Boredom - 0.5);
         }
+        // Something flew by: the current rest ends sooner
+        if (Prey is not null && !_preySeen && State is CatState.Idle or CatState.Sit or CatState.Groom or CatState.Lounge) _dur = Math.Min(_dur, _t + R(0.5, 3));
+        _preySeen = Prey is not null;
         bool thrown = Ball is not null && Ball.Throw > _throwSeen;
         if (thrown) _throwSeen = Ball!.Throw;
         if (thrown && Energy > 0.12
@@ -569,6 +578,37 @@ public sealed partial class Cat
         _eatPlan = true;
     }
 
+    // ---------------------------------------------------------------- fire and prey
+
+    /// <summary>The cat may run past the fire but does not stop in it.</summary>
+    double OutOfFire(double x) =>
+        FireX is double f && Support == 0 && Math.Abs(x - f) < 75 * Scale ? f + (x < f ? -80 : 80) * Scale : x;
+
+    bool ByFire => FireX is double x && Support == 0 && Math.Abs(x - X) < 150 * Scale;
+
+    void GoToFire()
+    {
+        double x = FireX!.Value, stand = 88 * Scale;
+        bool left = X < x;
+        if (Friend is Cat f && f.Support == 0 && Math.Abs(f.X - x) < 150 * Scale) left = f.X > x;     // the free side
+        GoTo(x + (left ? -stand : stand), run: false);
+        _firePlan = true;
+    }
+
+    void WarmUp()
+    {
+        if (FireX is not double x) { Enter(CatState.Idle, 1); return; }
+        _dir = x < X ? -1 : 1;
+        Lonely = Clamp01(Lonely - 0.1);
+        if (Night || Energy < 0.5) Enter(CatState.Sleep, R(60, 140));
+        else if (_rnd.Next(3) == 0) { _bellyRub = 0; Enter(CatState.Belly, R(8, 16)); }
+        else Enter(CatState.Sit, R(12, 28));
+    }
+
+    /// <summary>Is the prey where a jump from this place can reach it?</summary>
+    bool PreyInReach => Prey is DesktopIcon p && (Y - p.CenterY) / Scale is > SwatReach + 5 and < 450
+                        && p.CenterX > MinX && p.CenterX < MaxX;
+
     // ---------------------------------------------------------------- box
 
     bool BoxReady => Support == 0 && Friend is not { State: CatState.Box } && Box is { Held: false, Resting: true, Support: 0 } b
@@ -600,6 +640,7 @@ public sealed partial class Cat
 
     DesktopIcon? FindIcon(long id)
     {
+        if (id == PreyId) return Prey;
         foreach (var i in Icons) if (i.Id == id) return i;
         return null;
     }
@@ -673,8 +714,8 @@ public sealed partial class Cat
 
     void GoTo(double x, bool run)
     {
-        _targetX = Math.Clamp(x, MinX, MaxX);
-        _eatPlan = false;
+        _targetX = Math.Clamp(OutOfFire(x), MinX, MaxX);
+        _eatPlan = _firePlan = false;
         _hop = 0;
         Enter(run ? CatState.Run : CatState.Walk, 40);
     }
@@ -757,6 +798,13 @@ public sealed partial class Cat
             case CatState.Walk:
             case CatState.Run:
             {
+                if (_planned && _toyId == PreyId)
+                {
+                    if (!PreyInReach) { Enter(CatState.Idle, R(0.5, 1.5)); break; }
+                    double flyX = Prey!.Value.CenterX;           // it does not wait in one place
+                    if (Math.Abs(flyX - X) > 52 * Scale) _targetX = Math.Clamp(flyX + (flyX > X ? -36 : 36) * Scale, MinX, MaxX);
+                    else _targetX = X;
+                }
                 double speed = (State == CatState.Run ? 330 : 62) * Scale;
                 double left = _targetX - X;
                 if (Math.Abs(left) <= speed * dt + 1 || _t > _dur)
@@ -766,6 +814,7 @@ public sealed partial class Cat
                     {
                         if (FoodReady) Enter(CatState.Eat, R(6, 10)); else Enter(CatState.Sit, 2);
                     }
+                    else if (_firePlan) WarmUp();
                     else if (_begging)
                     {
                         _begging = false;
@@ -951,6 +1000,8 @@ public sealed partial class Cat
             Call();
             return;
         }
+        // Closer than the place it runs to by more than the last step of the run, or it would never get out
+        if (FireX is double hot && Support == 0 && Math.Abs(X - hot) < 50 * Scale) { GoTo(X, run: true); return; }
         if (_ballFun > 0)
         {
             if (FollowBall()) return;
@@ -992,13 +1043,16 @@ public sealed partial class Cat
             // icons are toys
             (atPaw.Count > 0 ? 5 * lively : 0, () => PlayWithPaw(atPaw[_rnd.Next(atPaw.Count)])),
             (toSwat.Count > 0 ? 2 * lively : 0, () => PlanSwat(toSwat[_rnd.Next(toSwat.Count)])),
-            (Support != 0 ? 1 : 0, PlanJumpDown),
+            (Support == 0 ? 0 : Support <= Scene.BranchId ? 5 : 1, PlanJumpDown),       // a tree is climbed for a while, not to live there
             // window habits; the tail must not hang over the window's buttons
             (Support > 0 ? 1.5 * mood : 0, () => { _strokes = 0; Enter(CatState.Scratch, R(2, 4)); }),
             (Support > 0 && _ground.Right - X > 190 * Scale && X - _ground.Left > 30 * Scale ? 3 : 0, () => Enter(CatState.Lounge, R(12, 35))),
             (Support == 0 || _ground.Right - _ground.Left > 130 * Scale ? 1 : 0, () => { _bellyRub = 0; Enter(CatState.Belly, R(6, 14)); }),
             (Energy > 0.35 ? 1.5 * Boredom * mood * room : 0, () => { _spinDir = _dir; Enter(CatState.Spin, R(2.2, 4)); }),
-            (BoxReady && !BoxTaken ? sleepy > 1 ? 4 : 2 : 0, GoToBox),
+            (BoxReady && !BoxTaken ? (sleepy > 1 ? 4 : 2) * (BadWeather ? 1.6 : 1) : 0, GoToBox),
+            // the living wallpaper
+            (PreyInReach && Energy > 0.15 ? 14 * (0.5 + Boredom) * (Night ? 0.5 : 1) : 0, () => PlanSwat(Prey!.Value)),
+            (FireX is double fire && fire > World.Left && fire < World.Right && Support == 0 && !ByFire ? Night || Evening ? 5 : 1.5 : 0, GoToFire),
             // sudden dash across the desktop
             (Energy > 0.4 ? 2.5 * Boredom * room * mood : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
             // the other cat: caresses, a mock fight with a chase, a nap side by side
@@ -1202,6 +1256,8 @@ public sealed partial class Cat
         else if (_toyId != 0 && FindIcon(_toyId) is DesktopIcon icon) { gx = icon.CenterX; gy = icon.CenterY; }
         else if (Friend is Cat pal && (_visit != Visit.None || State is CatState.Spar or CatState.Tag)) { gx = pal.X; gy = pal.Y - 65 * Scale; }
         else if (_ballFun > 0 && Ball is Ball yarn) { gx = yarn.X; gy = yarn.Y - Ball.R * Scale; }
+        else if (_cursorSpeed < 30 && Prey is DesktopIcon prey) { gx = prey.CenterX; gy = prey.CenterY; }
+        else if (_cursorSpeed < 30 && ByFire) { gx = FireX!.Value; gy = Y - 25 * Scale; }
         double dx = (gx - hx) * _dir, dy = gy - hy, dist = Math.Sqrt(dx * dx + dy * dy);
         bool watches = State is not (CatState.Sleep or CatState.Groom or CatState.Stretch or CatState.Petted or CatState.Eat or CatState.Cuddle or CatState.Lick);
         if (watches && dist < 1100 * Scale && dist > 1)
