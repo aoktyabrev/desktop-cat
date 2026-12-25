@@ -1,0 +1,169 @@
+using System;
+
+namespace DesktopCat;
+
+/// <summary>Guests in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
+public static partial class ScenePainter
+{
+    static readonly Brush Ink = B("#2B2226"), Dark = B("#17171C"), EyeShine = B("#F4F4F4");
+    static Pen Edge(double w) => new(Ink, w);
+
+    static StreamGeometry Shape(params (double X, double Y)[] p)
+    {
+        // Closed smooth outline through the middles of the sides
+        var g = new StreamGeometry();
+        using var f = g.Open();
+        int n = p.Length;
+        Point Mid(int i) => new((p[i % n].X + p[(i + 1) % n].X) / 2, (p[i % n].Y + p[(i + 1) % n].Y) / 2);
+        f.BeginFigure(Mid(0), true);
+        for (int i = 1; i <= n; i++) f.QuadraticBezierTo(new Point(p[i % n].X, p[i % n].Y), Mid(i));
+        return g;
+    }
+
+    // ---------------------------------------------------------------- guests
+
+    static void DrawOwl(Canvas dc, Scene s)
+    {
+        if (s.OwlShow < 0.02) return;
+        double k = s.Zoom, blink = s.Time % 5.3 < 0.18 || s.Time % 7.1 < 0.15 ? 0.1 : 1, look = Math.Sin(s.Time * 0.45) * 1.8;
+        dc.PushTranslate(s.OwlX, s.OwlY);
+        dc.PushScale(k, k);
+        // Hardly seen: a darker owl among the dark branches
+        dc.DrawGeometry(B("#0A0D12").Faded(0.6 * s.OwlShow), null, Shape((-15, 28), (-17, -4), (-15, -22), (-6, -15), (6, -15), (15, -22), (17, -4), (15, 28)));
+        foreach (int side in new[] { -1, 1 })
+        {
+            double x = side * 7 + look * 0.5;
+            dc.DrawPicture("soft#FFC23C", new Rect(x - 13, -18, 26, 26), 0.55 * s.OwlShow * blink);
+            dc.DrawEllipse(B("#FFCF4A").Faded(s.OwlShow), null, new Point(x, -5), 5, 5 * s.OwlShow * blink);
+            dc.DrawEllipse(Dark.Faded(s.OwlShow), null, new Point(x + look * 0.7, -5), 2.3, 2.3 * s.OwlShow * blink);
+        }
+        dc.Pop();
+        dc.Pop();
+    }
+
+    static void DrawGuest(Canvas dc, Scene s, double scale)
+    {
+        if (s.Visitor is not { } g) return;
+        double hop = g.Kind == GuestKind.Bird ? Math.Sin(g.Hop * Math.PI) * 9 : g.Act == GuestAct.Rest ? 0 : Math.Sin(g.Hop * Math.PI) * 17;
+        dc.PushTranslate(g.X, g.Y);
+        dc.PushScale(scale, scale);
+        if (g.Kind == GuestKind.Hare || g.Act == GuestAct.Rest) ToyPainter.DrawShadow(dc, g.Kind == GuestKind.Hare ? 24 : 11, s.ShadowDepth * (1 - hop / 40));
+        dc.PushTranslate(0, -hop);
+        dc.PushScale(g.Dir < 0 ? -1 : 1, 1);
+        dc.Light = s.LightAt(g.X, g.Y);
+        if (g.Kind == GuestKind.Bird) DrawBird(dc, s, g); else DrawHare(dc, s, g);
+        dc.Light = Canvas.White;
+        for (int i = 0; i < 4; i++) dc.Pop();
+    }
+
+    /// <summary>A bullfinch in winter, a robin in autumn, a blue tit in the warm months.</summary>
+    static void DrawBird(Canvas dc, Scene s, Guest g)
+    {
+        var (breast, back, cap, wing) = s.Season switch
+        {
+            Season.Winter => (B("#E4553F"), B("#8C97A8"), B("#1E1E26"), B("#33343F")),
+            Season.Autumn => (B("#EE7F33"), B("#8A6A4C"), B("#EE7F33"), B("#6B4F38")),
+            _ => (B("#F6D74E"), B("#6E9FBE"), B("#3F7FC4"), B("#4479A8"))
+        };
+        bool flies = g.Act != GuestAct.Rest;
+        double peck = g.Peck > 0 ? Math.Max(0, Math.Sin((0.7 - g.Peck) / 0.7 * Math.PI * 4)) * 38 : 0;
+        if (!flies)
+        {
+            var leg = new Pen(B("#6B4A3A"), 1.3);
+            foreach (double x in new[] { -1.5, 2.5 }) { dc.DrawLine(leg, new Point(x, -6), new Point(x + 0.5, 0)); dc.DrawLine(leg, new Point(x - 1, 0), new Point(x + 3, 0)); }
+        }
+        dc.PushRotate(flies ? -8 + Math.Sin(g.Age * 3) * 6 : peck, 0, -7);
+        var tail = Shape((-9, -14), (-22, -10), (-23, -6), (-8, -8));
+        dc.DrawGeometry(wing, Edge(1.8), tail);
+        var body = Shape((-13, -13), (-8, -22), (3, -26), (12, -20), (11, -8), (2, -3), (-8, -5));
+        dc.DrawGeometry(back, Edge(2), body);
+        dc.PushClip(body);
+        dc.DrawEllipse(breast, null, new Point(7, -8), 11, 10.5);
+        if (s.Season is Season.Winter) dc.DrawEllipse(EyeShine, null, new Point(-9, -5), 6, 4);
+        dc.Pop();
+        // Head
+        dc.DrawEllipse(s.Season == Season.Winter ? breast : s.Season == Season.Autumn ? breast : EyeShine, Edge(1.9), new Point(8, -24), 7.6, 7.2);
+        var head = new EllipseGeometry(new Point(8, -24), 7.1, 6.7);
+        dc.PushClip(head);
+        dc.DrawEllipse(s.Season == Season.Autumn ? back : cap, null, new Point(s.Season == Season.Winter ? 9 : 6, -30), 9, 6.4);
+        if (s.Season is Season.Spring or Season.Summer) dc.DrawLine(new Pen(B("#1F3350"), 1.6), new Point(0, -24), new Point(16, -24.5));
+        dc.Pop();
+        dc.DrawGeometry(B("#4A3B32"), Edge(1), Shape((13.5, -26.5), (20, -23), (19.5, -22), (13.5, -21)));
+        dc.DrawEllipse(Dark, null, new Point(10.6, -25), 1.9, 2);
+        dc.DrawEllipse(EyeShine, null, new Point(11.3, -25.8), 0.7, 0.7);
+        if (flies)
+        {
+            double flap = Math.Sin(g.Age * 34);
+            double y = -17, tip = y - flap * 22;
+            dc.DrawGeometry(wing, Edge(1.8), Shape((5, y - 2), (-2, (y + tip) / 2 - 4), (-12, tip), (-14, tip + 3), (-8, y + 3)));
+        }
+        else
+        {
+            dc.DrawGeometry(wing, Edge(1.3), Shape((3, -20), (-4, -20), (-17, -9), (-15, -8), (-2, -9), (4, -13)));
+            dc.DrawLine(new Pen(EyeShine, 1.5), new Point(-3, -12), new Point(2, -16));
+        }
+        dc.Pop();
+    }
+
+    /// <summary>White in winter, brown at other times.</summary>
+    static void DrawHare(Canvas dc, Scene s, Guest g)
+    {
+        Brush fur = s.Winter ? B("#EFF1F5") : B("#B08E68"), far = s.Winter ? B("#CDD3DD") : B("#8E7152"), belly = s.Winter ? B("#FFFFFF") : B("#E6D6BE"), inner = B("#E2A7A4");
+        bool sits = g.Act == GuestAct.Rest;
+        double ear = Math.Sin(g.Age * 1.3) > 0.9 ? Math.Sin(g.Age * 30) * 4 : 0;
+        if (sits)
+        {
+            dc.DrawEllipse(belly, Edge(1.8), new Point(-17, -8), 5, 5);
+            dc.DrawGeometry(fur, Edge(2.2), Shape((-17, 1), (-20, -14), (-8, -30), (6, -34), (12, -22), (9, -6), (8, 1)));
+            dc.DrawGeometry(belly, null, Shape((7, -26), (11, -20), (8, -8), (3, -16)));
+            dc.DrawEllipse(fur, Edge(1.4), new Point(-7, -9), 9.5, 8.5);
+            dc.DrawEllipse(fur, Edge(1.6), new Point(-2, -2.2), 9, 3);
+            dc.DrawEllipse(fur, Edge(1.6), new Point(8, -5), 3, 5.5);
+            DrawHareHead(dc, 8, -39 + Math.Sin(g.Age * 7) * 0.4, 0, fur, far, belly, inner, ear);
+            return;
+        }
+        // Bound: the body stretches in the air and gathers on the ground
+        double stretch = Math.Sin(g.Hop * Math.PI), swing = Math.Cos(g.Hop * Math.PI);
+        dc.PushRotate(-swing * 12, 0, -18);
+        void Leg(double x, double reach, Brush b)
+        {
+            var leg = new StreamGeometry();
+            using (var f = leg.Open()) { f.BeginFigure(new Point(x, -13), false); f.QuadraticBezierTo(new Point(x + reach * 0.3, -5), new Point(x + reach, -1)); }
+            dc.DrawGeometry(null, new Pen(Ink, 9), leg);
+            dc.DrawGeometry(null, new Pen(b, 5.6), leg);
+        }
+        Leg(-11, 6 - 24 * stretch, far);
+        Leg(13, -4 + 20 * stretch, far);
+        dc.DrawEllipse(belly, Edge(1.8), new Point(-24 - stretch * 2, -21), 5, 4.6);
+        dc.DrawGeometry(fur, Edge(2.2), Shape((-24, -12), (-22, -27), (-6, -32 + stretch * 4), (14, -28), (21, -18), (12, -9), (-10, -7)));
+        Leg(-14, 8 - 26 * stretch, fur);
+        Leg(11, -2 + 22 * stretch, fur);
+        dc.DrawEllipse(fur, null, new Point(-12, -18), 9.5, 9);
+        DrawHareHead(dc, 23 + stretch * 3, -31, 1, fur, far, belly, inner, 0);
+        dc.Pop();
+    }
+
+    static void DrawHareHead(Canvas dc, double x, double y, double back, Brush fur, Brush far, Brush belly, Brush inner, double twitch)
+    {
+        dc.PushTranslate(x, y);
+        void Ear(double turn, Brush b, bool near)
+        {
+            dc.PushRotate(turn, -3, -6);
+            dc.DrawEllipse(b, Edge(1.9), new Point(-3, -19), 4, 13.5);
+            if (near) dc.DrawEllipse(inner, null, new Point(-2.6, -18.5), 1.9, 9.5);
+            dc.DrawEllipse(Ink, null, new Point(-3, -30), 2.3, 2.6);
+            dc.Pop();
+        }
+        Ear(12 - back * 62, far, false);
+        Ear(-8 - back * 62 + twitch, fur, true);
+        dc.DrawGeometry(fur, Edge(2.1), Shape((-11, 3), (-9, -9), (3, -11), (13, -3), (14, 4), (4, 9), (-7, 9)));
+        dc.DrawEllipse(belly, null, new Point(8, 4), 4.6, 3.4);
+        dc.DrawEllipse(Dark, null, new Point(3.2, -2), 2.4, 2.8);
+        dc.DrawEllipse(EyeShine, null, new Point(4.1, -3), 0.9, 0.9);
+        dc.DrawEllipse(inner, null, new Point(12.4, 0.8), 1.7, 1.3);
+        var whisker = new Pen(Ink.Faded(0.5), 0.6);
+        dc.DrawLine(whisker, new Point(9, 4), new Point(18, 6));
+        dc.DrawLine(whisker, new Point(9, 3), new Point(18, 2));
+        dc.Pop();
+    }
+}

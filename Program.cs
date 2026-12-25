@@ -22,6 +22,7 @@ static class Program
         if (args.Length == 2 && args[0] == "--icons") return DevCheck.DumpIcons(args[1]);
 
         if (args.Length == 2 && args[0] == "--scenes") return DevCheck.DrawScenes(args[1]);
+        if (args.Length == 2 && args[0] == "--life") return DevCheck.DrawLife(args[1]);
         if (args.Length == 2 && args[0] == "--backdrop") return DevCheck.TryBackdrop(args[1]);
 
         using var mutex = new Mutex(true, "DesktopCat.SingleInstance", out bool first);

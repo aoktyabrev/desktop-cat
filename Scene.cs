@@ -39,7 +39,7 @@ public sealed class Branch
 
 /// <summary>The world of the living wallpaper: time, season, weather and the traces that the cats leave.
 /// Knows nothing about drawing. Coordinates are pixels of the main monitor, whose corner is always (0, 0).</summary>
-public sealed class Scene
+public sealed partial class Scene
 {
     /// <summary>Ids of the branches go down from here: the cats treat them like rows of icons, which are negative too.</summary>
     public const long BranchId = -1_000_000_000;
@@ -152,6 +152,7 @@ public sealed class Scene
         Prints.Clear();
         Ground.Clear();
         Prey = null;
+        ResetLife();
         _first = true;
     }
 
@@ -177,6 +178,7 @@ public sealed class Scene
             Prints.Clear();
             Ground.Clear();
             Prey = null;
+            ResetLife();
             foreach (var b in Branches) b.Load = 1;
             if (season is Season.Autumn or Season.Spring)
                 for (int i = 0; i < 90; i++)
@@ -248,6 +250,7 @@ public sealed class Scene
         EmitNature(dt);
         UpdateBits(dt);
         UpdatePrey(dt, cats);
+        StepLife(dt, cats);
     }
 
     static bool Contains(IReadOnlyList<Cat> cats, Cat cat)

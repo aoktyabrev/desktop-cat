@@ -7,7 +7,7 @@ namespace DesktopCat;
 /// <summary>Draws the living wallpaper. The scenery consists of pictures made beforehand in Blender, one for every season
 /// and light; they are mixed into two still parts, everything and the same without the sky, and between and above them
 /// goes what moves: clouds, moon, smoke, fire, snow, rain, prints.</summary>
-public static class ScenePainter
+public static partial class ScenePainter
 {
     static Brush B(string hex) => new(hex);
 
@@ -142,7 +142,8 @@ public static class ScenePainter
 
     static void DrawLife(Canvas dc, Scene s, string season)
     {
-        double k = s.Zoom;
+        double k = s.Zoom, scale = s.GuestScale;
+        DrawOwl(dc, s);
         // Smoke stands before the forest, which is behind the house
         foreach (var b in s.Bits)
             if (b.Kind == BitKind.Smoke)
@@ -155,6 +156,7 @@ public static class ScenePainter
         if (s.NewYear && s.Winter) foreach (var b in s.Branches) DrawGarland(dc, s, b, k);
         foreach (var b in s.Ground) DrawBit(dc, s, b, k);
         foreach (var b in s.Bits) if (b.Kind != BitKind.Smoke) DrawBit(dc, s, b, k);
+        DrawGuest(dc, s, scale);
         DrawPrey(dc, s, k);
         DrawFall(dc, s, k);
     }

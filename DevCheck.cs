@@ -26,6 +26,7 @@ static partial class DevCheck
         ok &= CheckScene(log);
         ok &= CheckWeather(log);
         ok &= CheckScreens(log);
+        ok &= CheckLife(log);
         ok &= CheckIconRows(log);
         ok &= DrawPair(Path.Combine(dir, "pair.png"), log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[8];

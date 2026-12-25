@@ -231,11 +231,7 @@ public sealed class Household : IDisposable
         bool on = _backdrop is { Alive: true } && !_backdropCovered;
         foreach (var w in _cats)
         {
-            bool here = on && w.Cat.World == AreaOfScene;
-            var prey = here ? Scene.Target(w.Cat.Scale) : null;
-            w.Cat.Prey = prey is DesktopIcon p && SeesDesktop(p.CenterX, p.CenterY) ? p : null;
-            w.Cat.FireX = here && Scene.Fire > 0.5 && SeesDesktop(Scene.FireX, Scene.Floor - 20) ? Scene.FireX : null;
-            w.Cat.BadWeather = here && Scene.Fall > 0.4;
+            if (on && w.Cat.World == AreaOfScene) Scene.Tell(w.Cat, SeesDesktop); else Scene.Forget(w.Cat);
         }
     }
 

@@ -22,9 +22,7 @@ static partial class DevCheck
     /// <summary>What Household does in every frame, without windows.</summary>
     static void LiveInScene(Scene s, Cat cat, double dt, DateTime now)
     {
-        cat.Prey = s.Target(cat.Scale);
-        cat.FireX = s.Fire > 0.5 ? s.FireX : null;
-        cat.BadWeather = s.Fall > 0.4;
+        s.Tell(cat, (_, _) => true);
         cat.Platforms = Ledges.Find(s.Perches().ToList(), cat.World, 100 * cat.Scale, 110 * cat.Scale);
         cat.Step(dt, 100, 100);
         s.Step(dt, now, new[] { cat });

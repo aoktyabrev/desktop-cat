@@ -167,6 +167,7 @@ public sealed partial class Cat
     public void Play()
     {
         if (State is CatState.Dragged or CatState.Air) return;
+        _sneak = false;
         Energy = Math.Max(Energy, 0.4);
         _huntCooldown = 0;
         _pounces = 0;
@@ -325,6 +326,7 @@ public sealed partial class Cat
         State = s;
         _t = 0;
         _dur = duration;
+        DropScenePlans(s);
         if (s != CatState.Air) _pouncing = false;
         Swatting = false;
         if (s is not (CatState.Walk or CatState.Run or CatState.Crouch)) _planned = false;
@@ -338,6 +340,7 @@ public sealed partial class Cat
     void Jump(double vx, double vy, bool pounce)
     {
         Enter(CatState.Air, double.MaxValue);
+        if (!pounce) _sneak = false;
         Support = 0;
         _ignoreId = 0;
         _toyId = 0;
@@ -525,6 +528,7 @@ public sealed partial class Cat
         // Something flew by: the current rest ends sooner
         if (Prey is not null && !_preySeen && State is CatState.Idle or CatState.Sit or CatState.Groom or CatState.Lounge) _dur = Math.Min(_dur, _t + R(0.5, 3));
         _preySeen = Prey is not null;
+        NoticeScene();
         bool thrown = Ball is not null && Ball.Throw > _throwSeen;
         if (thrown) _throwSeen = Ball!.Throw;
         if (thrown && Energy > 0.12
@@ -734,7 +738,7 @@ public sealed partial class Cat
             if (!StayOnSupport()) { Jump(0, 0, pounce: false); return; }
         }
 
-        double dx = _cx - X;
+        double dx = Aim.X - X, aimY = Aim.Y;
         switch (State)
         {
             case CatState.Idle:
@@ -835,12 +839,13 @@ public sealed partial class Cat
 
             case CatState.Stalk:
             {
+                if (SneakEnds()) break;
                 if (Math.Abs(dx) > 8 * Scale) _dir = Math.Sign(dx);
-                bool tooHigh = _cy < Y - 330 * Scale;
+                bool tooHigh = aimY < Y - 330 * Scale;
                 if (_t > _dur || (tooHigh && _t > 2)) { EndHunt(); break; }
                 if (Math.Abs(dx) > 150 * Scale)
                 {
-                    VX = _dir * (Math.Abs(dx) > 350 * Scale ? 230 : 95) * Scale;
+                    VX = _dir * (_sneak ? Math.Abs(dx) > 480 * Scale ? 170 : 70 : Math.Abs(dx) > 350 * Scale ? 230 : 95) * Scale;
                     // At the edge of a window: jump off after the prey
                     if (!Advance(dt) && !tooHigh) Enter(CatState.Wiggle, R(0.6, 1.1));
                 }
@@ -850,6 +855,7 @@ public sealed partial class Cat
             }
 
             case CatState.Wiggle:
+                if (SneakEnds()) break;
                 if (Math.Abs(dx) > 8 * Scale) _dir = Math.Sign(dx);
                 if (_t > _dur) Pounce();
                 break;
@@ -891,6 +897,7 @@ public sealed partial class Cat
 
             case CatState.Land:
                 if (_t <= _dur) break;
+                if (_sneak) { if (!SneakEnds()) LoseQuarry(); break; }
                 if (!_pouncing)
                 {
                     if (_begging) GoTo(CursorSpot, run: Math.Abs(_cx - X) > 350 * Scale);
@@ -986,8 +993,8 @@ public sealed partial class Cat
     {
         _pounces++;
         const double T = 0.42;
-        double dx = Math.Clamp(_cx - X - _dir * 30 * Scale, -260 * Scale, 260 * Scale);
-        double dy = Math.Clamp(_cy + 40 * Scale - Y, -200 * Scale, -25 * Scale);
+        double dx = Math.Clamp(Aim.X - X - _dir * 30 * Scale, -260 * Scale, 260 * Scale);
+        double dy = Math.Clamp(Aim.Y + 40 * Scale - Y, -200 * Scale, -25 * Scale);
         Jump(dx / T, (dy - 0.5 * Gravity * Scale * T * T) / T, pounce: true);
     }
 
@@ -1053,6 +1060,8 @@ public sealed partial class Cat
             // the living wallpaper
             (PreyInReach && Energy > 0.15 ? 14 * (0.5 + Boredom) * (Night ? 0.5 : 1) : 0, () => PlanSwat(Prey!.Value)),
             (FireX is double fire && fire > World.Left && fire < World.Right && Support == 0 && !ByFire ? Night || Evening ? 5 : 1.5 : 0, GoToFire),
+            (QuarryInReach && Energy > 0.15 ? Quarry!.Value.Flees ? 6 : 16 * (0.5 + Boredom) : 0, GoSneak),
+            (Wonder is not null && !_wondered ? 30 : 0, () => { _wondered = true; Enter(CatState.Sit, R(6, 12)); if (_rnd.Next(2) == 0) Say("Мр?"); }),
             // sudden dash across the desktop
             (Energy > 0.4 ? 2.5 * Boredom * room * mood : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
             // the other cat: caresses, a mock fight with a chase, a nap side by side
@@ -1256,11 +1265,13 @@ public sealed partial class Cat
         else if (_toyId != 0 && FindIcon(_toyId) is DesktopIcon icon) { gx = icon.CenterX; gy = icon.CenterY; }
         else if (Friend is Cat pal && (_visit != Visit.None || State is CatState.Spar or CatState.Tag)) { gx = pal.X; gy = pal.Y - 65 * Scale; }
         else if (_ballFun > 0 && Ball is Ball yarn) { gx = yarn.X; gy = yarn.Y - Ball.R * Scale; }
+        else if ((_sneak || _cursorSpeed < 30) && Quarry is Quarry guest) { gx = guest.X; gy = guest.Y - 15 * Scale; }
+        else if (_cursorSpeed < 30 && Wonder is Point wonder) { gx = wonder.X; gy = wonder.Y; }
         else if (_cursorSpeed < 30 && Prey is DesktopIcon prey) { gx = prey.CenterX; gy = prey.CenterY; }
         else if (_cursorSpeed < 30 && ByFire) { gx = FireX!.Value; gy = Y - 25 * Scale; }
         double dx = (gx - hx) * _dir, dy = gy - hy, dist = Math.Sqrt(dx * dx + dy * dy);
         bool watches = State is not (CatState.Sleep or CatState.Groom or CatState.Stretch or CatState.Petted or CatState.Eat or CatState.Cuddle or CatState.Lick);
-        if (watches && dist < 1100 * Scale && dist > 1)
+        if (watches && (dist < 1100 * Scale || Wonder is not null) && dist > 1)
         {
             double near = Math.Min(1, dist / (60 * Scale));
             lx = dx / dist * 6 * near;
