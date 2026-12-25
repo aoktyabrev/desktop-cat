@@ -122,18 +122,30 @@ static class TrayMenu
         });
         menu.Items.Add(town);
         look.Add(town);
+        var salute = new Forms.ToolStripMenuItem("Салют", null, (_, _) => home.Scene.Salute());
+        menu.Items.Add(salute);
+        look.Add(salute);
         look.Add((Forms.ToolStripMenuItem)house);
         foreach (var i in look) i.Visible = settings.Backdrop;
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var start = new Forms.ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => autostart.Enabled = !autostart.Enabled);
         menu.Items.Add(start);
+        var birthday = new Forms.ToolStripMenuItem("День рождения…", null, (_, _) =>
+        {
+            var date = settings.Birthday;
+            if (!BirthdayDialog.Ask(ref date)) return;
+            home.Scene.Birthday = settings.Birthday = date;
+            settings.Save();
+        });
+        menu.Items.Add(birthday);
         var hide = menu.Items.Add("Спрятать", null, (_, _) => home.HiddenByUser = !home.HiddenByUser);
         menu.Items.Add("Выход", null, (_, _) => exit());
 
         menu.Opening += (_, _) =>
         {
             house.Text = home.Cats.All(q => q.State == CatState.Home) ? "Позвать из домика" : "Отправить в домик";
+            birthday.Text = settings.Birthday is { } d ? $"День рождения: {BirthdayDialog.Words(d)}" : "День рождения…";
             sleep.Text = home.Cats.All(q => q.Asleep) ? "Разбудить" : "Уложить спать";
             start.Checked = autostart.Enabled;
             town.Text = settings.Town is not Town t ? "Город…" : home.Weather.For(t) is WeatherReport r ? $"Город: {t.Name}, {r.Words}" : $"Город: {t.Name}";

@@ -2,11 +2,13 @@ using System;
 
 namespace DesktopCat;
 
-/// <summary>Guests, snowman and house in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
+/// <summary>Guests, snowman, house and holidays in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
 public static partial class ScenePainter
 {
     static readonly Brush Ink = B("#2B2226"), Dark = B("#17171C"), EyeShine = B("#F4F4F4");
     static Pen Edge(double w) => new(Ink, w);
+    static readonly string[] Festive = { "#FF5A4D", "#FFC84A", "#5BE27A", "#5AB4FF", "#D77BFF", "#FFF1CF" };
+    static readonly Brush[] FestiveBrush = Array.ConvertAll(Festive, B);
 
     /// <summary>Pictures of things drawn in this frame; those in the light of another hour are freed.</summary>
     static readonly System.Collections.Generic.HashSet<string> Used = new();
@@ -46,6 +48,56 @@ public static partial class ScenePainter
         dc.Pop();
         if (s.SnowmanStage == 0) DrawProp(dc, s, "prop-snowman1", x, y, 0.32, 0.37);
         else DrawProp(dc, s, "prop-snowman" + s.SnowmanStage, x, y, 0.95, 1.0925, lean, s.SnowmanSize);
+    }
+
+    static void DrawGifts(Canvas dc, Scene s)
+    {
+        if (!s.NewYear) return;
+        double y = s.PlaceY(1384);
+        DrawProp(dc, s, "prop-gifts1", s.PlaceX(Scene.GiftX[0]), y, 0.72, 0.504);
+        DrawProp(dc, s, "prop-gifts2", s.PlaceX(Scene.GiftX[1]), y, 0.56, 0.379);
+    }
+
+    static readonly (double X, double Y)[] Wicks = { (168, 54), (188, 58), (210, 52), (232, 58), (252, 54) };
+
+    static void DrawCake(Canvas dc, Scene s)
+    {
+        if (!s.IsBirthday) return;
+        double k = s.Zoom, x = s.CakeX, y = s.PlaceY(1384);
+        DrawProp(dc, s, "prop-cake", x, y, 0.7, 0.62);
+        double left = x - 105 * k, top = y + 12 * k - 186 * k;
+        if (s.Time < s.CandlesOutUntil) return;
+        for (int i = 0; i < Wicks.Length; i++)
+        {
+            double fx = left + Wicks[i].X / 2 * k, fy = top + Wicks[i].Y / 2 * k, f = 1 + 0.18 * Math.Sin(s.Time * 11 + i * 2) + 0.1 * Math.Sin(s.Time * 19 + i), r = (9 + 9 * (1 - s.Light)) * k;
+            dc.DrawPicture("soft#FFB040", new Rect(fx - r, fy - 4 * k - r, r * 2, r * 2), 0.5);
+            dc.DrawEllipse(B("#FF9A2E"), null, new Point(fx, fy - 4 * k * f), 1.7 * k, 4.4 * k * f);
+            dc.DrawEllipse(B("#FFF3B0"), null, new Point(fx, fy - 3 * k), 0.9 * k, 2.4 * k);
+        }
+    }
+
+    // ---------------------------------------------------------------- fireworks, behind the forest
+
+    static void DrawFireworks(Canvas dc, Scene s)
+    {
+        double k = s.Zoom;
+        foreach (var r in s.Rockets)
+            for (int i = 0; i < 8; i++)
+                dc.DrawEllipse(FestiveBrush[5].Faded(0.8 - i * 0.1), null, new Point(r.X + Math.Sin(r.Y * 0.05 + i) * i * 0.3 * k, r.Y - r.VY * i * 0.008), (2.2 - i * 0.2) * k, (2.2 - i * 0.2) * k);
+        for (int i = 0; i < s.Sparks.Count; i++)
+        {
+            var q = s.Sparks[i];
+            double left = 1 - q.Age / q.Life, show = Math.Min(1, left * 1.6) * (left < 0.4 ? 0.55 + 0.45 * Math.Sin(s.Time * 34 + i * 1.7) : 1);
+            if (i % 90 == 0 && q.Age < 0.6)
+            {
+                double b = 420 * k * (0.5 + q.Age);
+                dc.DrawPicture("soft" + Festive[q.Colour], new Rect(q.X - b, q.Y - b, b * 2, b * 2), 0.3 * (1 - q.Age / 0.6));
+            }
+            double size = 7 * k * (0.6 + 0.4 * left);
+            dc.DrawPicture("soft" + Festive[q.Colour], new Rect(q.X - size, q.Y - size, size * 2, size * 2), show * 0.85);
+            dc.DrawLine(new Pen(FestiveBrush[q.Colour].Faded(show * 0.7), 1.6 * k), new Point(q.X, q.Y), new Point(q.X - q.VX * 0.07, q.Y - q.VY * 0.07));
+            if (q.Age < 0.5) dc.DrawEllipse(White.Faded(0.9 - q.Age * 1.8), null, new Point(q.X, q.Y), 1.6 * k, 1.6 * k);
+        }
     }
 
     // ---------------------------------------------------------------- the house

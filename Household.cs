@@ -425,6 +425,7 @@ public sealed class Household : IDisposable
             w.Covered = covered;
             w.Cat.Hour = hour;
             w.Cat.UserAway = away;
+            w.Cat.PartyHat = Scene.SameDay(Scene.Birthday, DateTime.Now);
         }
         if (_ball is not null) _ball.World = AreaAt(_ball.X, _ball.Y, out _ballCovered);
         if (_bowl is not null) _bowl.World = AreaAt(_bowl.X, _bowl.Y, out _bowlCovered);

@@ -7,7 +7,7 @@ public enum Season { Auto, Winter, Spring, Summer, Autumn }
 public enum Weather { Auto, Clear, Cloudy, Wet, Real }       // Wet: snow in winter, rain otherwise; Real: as in the chosen town
 public enum DayPart { Auto, Dawn, Day, Dusk, Night }
 public enum PreyKind { Snowflake, Butterfly, Firefly, Leaf }
-public enum BitKind { Snow, Leaf, Petal, Drop, Ember, Smoke, Glow }
+public enum BitKind { Snow, Leaf, Petal, Drop, Ember, Smoke, Glow, Confetti }
 
 /// <summary>Something small in the air of the wallpaper: a puff of snow, a leaf, a spark.</summary>
 public sealed class Bit
@@ -364,6 +364,11 @@ public sealed partial class Scene
                 case BitKind.Ember: b.VX += (Wind * 20 + Math.Sin(b.Age * 7 + b.X) * 30) * dt; break;
                 case BitKind.Smoke: b.VX += Wind * 6 * dt; b.Size += 3.2 * dt; break;
                 case BitKind.Glow: b.VX += Math.Sin(Time * 2 + b.Phase) * 15 * dt; break;
+                case BitKind.Confetti:
+                    b.VY += (70 - b.VY) * Math.Min(1, dt * 2);
+                    b.VX += (Wind * 20 + Math.Sin(b.Age * 3 + b.Phase) * 30 - b.VX) * Math.Min(1, dt * 1.6);
+                    b.Phase += 140 * dt;
+                    break;
                 case BitKind.Leaf or BitKind.Petal:
                 {
                     // Light things quickly reach a slow falling speed and swing
@@ -383,7 +388,7 @@ public sealed partial class Scene
                     Ground.Add(new Bit { Kind = b.Kind, X = b.X, Y = Floor - R(1, 9), Size = b.Size, Phase = b.Phase });
             }
         }
-        Bits.RemoveAll(q => q.Age >= q.Life || (q.Kind is BitKind.Snow or BitKind.Drop && q.Y > Floor + 2));
+        Bits.RemoveAll(q => q.Age >= q.Life || (q.Kind is BitKind.Snow or BitKind.Drop or BitKind.Confetti && q.Y > Floor + 2));
     }
 
     // ---------------------------------------------------------------- prey

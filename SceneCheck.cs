@@ -182,6 +182,7 @@ static partial class DevCheck
             int n = 0;
             for (; clock.Elapsed.TotalSeconds < 6; n++)
             {
+                if (n == 60) scene.Salute(60);          // the heaviest picture
                 double t = clock.Elapsed.TotalMilliseconds;
                 scene.Step(0.033, DateTime.Now, Array.Empty<Cat>());
                 b.Paint();
@@ -202,7 +203,7 @@ static partial class DevCheck
                     bare += desktop ? 1 : 0;
                     agree += desktop == free ? 1 : 0;
                 }
-            log.AppendLine($"clicks: {bare} of {all} points are bare desktop, {agree} agree with the list of windows");
+            log.AppendLine($"clicks: {bare} of {all} points are bare desktop, {agree} agree with the list of windows; sparks {scene.Sparks.Count}");
             log.AppendLine($"now: {scene.Season}, sunrise {scene.Sunrise:F1}, sunset {scene.Sunset:F1}, sun {scene.Sun:F2}, cloud {scene.Cloud:F2}, fall {scene.Fall:F2}");
         }
         // The whole household with the wallpaper, as in the real program

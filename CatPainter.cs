@@ -369,6 +369,30 @@ public static class CatPainter
         return pts;
     }
 
+    static readonly Brush HatBody = new("#4C8DF0"), HatStripe = new("#FFD54A"), HatBall = new("#FF6B7F");
+
+    static void DrawPartyHat(Canvas dc, double lx)
+    {
+        dc.PushTranslate(-lx * 0.3, -14);
+        dc.PushRotate(-5);
+        var cone = new StreamGeometry();
+        using (var c = cone.Open())
+        {
+            c.BeginFigure(new Point(-9.5, 0), true);
+            c.LineTo(new Point(0, -27));
+            c.LineTo(new Point(9.5, 0));
+            c.QuadraticBezierTo(new Point(0, 4), new Point(-9.5, 0));
+        }
+        dc.DrawGeometry(HatBody, Stroke(Coat.Line, Outline * 2), cone);
+        dc.DrawGeometry(HatBody, null, cone);
+        dc.PushClip(cone);
+        for (int i = 0; i < 4; i++) dc.DrawLine(new Pen(HatStripe, 2.8), new Point(-12, 2 - i * 8), new Point(12, -5 - i * 8));
+        dc.Pop();
+        dc.DrawEllipse(HatBall, Stroke(Coat.Line, Outline), new Point(0, -28), 4, 4);
+        dc.Pop();
+        dc.Pop();
+    }
+
     static void DrawHead(Canvas dc, Cat cat, Pose p, Point pos)
     {
         double lx = cat.LookX * Math.Abs(cat.HeadFacing), ly = cat.LookY, ear = p[P.Ear];
@@ -422,6 +446,7 @@ public static class CatPainter
         for (int side = -1; side <= 1; side += 2)
             dc.ShadeRound(Cheek, new Point(side * 14 + lx * 0.7, 7 + ly * 0.4), 5.5, 3.8, face);
         if (patches) dc.Pop();
+        if (cat.PartyHat) DrawPartyHat(dc, lx);
 
         for (int side = -1; side <= 1; side += 2) DrawEye(dc, cat, p, side, lx, ly);
 

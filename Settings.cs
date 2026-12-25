@@ -26,8 +26,17 @@ public sealed class Settings
     public Weather Weather { get; set; }
     public DayPart DayPart { get; set; }
     public Town? Town { get; set; }
+    public int BirthDay { get; set; }           // 0: not given
+    public int BirthMonth { get; set; }
     public int Snowman { get; set; }
     public double SnowmanSize { get; set; } = 1;
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public (int Day, int Month)? Birthday
+    {
+        get => BirthMonth is >= 1 and <= 12 && BirthDay >= 1 && BirthDay <= DateTime.DaysInMonth(2024, BirthMonth) ? (BirthDay, BirthMonth) : null;
+        set => (BirthDay, BirthMonth) = value ?? (0, 0);
+    }
 
     string _file = "";
 

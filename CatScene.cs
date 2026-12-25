@@ -12,11 +12,13 @@ public sealed partial class Cat
     static readonly double CatchRise = Math.Sqrt(2 * (CatchHeight - PawHeight) / Gravity);
 
     public Quarry? Quarry;
-    public Point? Wonder;               // an owl: worth looking at
+    public Point? Wonder;               // an owl or fireworks: worth looking at
     public DesktopIcon? Snowball;
     public double? HouseX;              // null: there is no house
     public double PathSide = 430;       // how far to the side of the house the path begins
     public bool HouseSeen;              // no window hides the door
+    public bool Party;                  // not a night for sleeping
+    public bool PartyHat;
 
     bool _sneak, _homePlan, _wondered, _quarrySeen;
     double _catchAt, _homeFor;
@@ -116,7 +118,7 @@ public sealed partial class Cat
     bool _homeBack;
     const double PathTime = 8;          // seconds from the front to the door
 
-    double HomeWish => !HouseSeen || HouseX is null || Support != 0 ? 0 : Night ? 8 : Hour >= 21.5 ? 4 : BadWeather ? 0.7 : 0.1;
+    double HomeWish => !HouseSeen || HouseX is null || Support != 0 || Party ? 0 : Night ? 8 : Hour >= 21.5 ? 4 : BadWeather ? 0.7 : 0.1;
 
     /// <summary>Sends the cat to the house, for the menu.</summary>
     public void SendHome()
@@ -161,7 +163,7 @@ public sealed partial class Cat
             VX = 0;
             _dir = 1;
             bool slept = _homeFor < double.MaxValue ? _t > _homeFor : Hour > 6.3 && Hour < 21;
-            if (slept) ComeOut();
+            if (slept || Party) ComeOut();
             return;
         }
         int side = door < X ? -1 : 1;
@@ -171,5 +173,16 @@ public sealed partial class Cat
         if (HomeWay >= 1) { _t = 0; Energy = Math.Max(Energy, 0.3); }
         if (HomeWay > 0 || !_homeBack) return;
         if (_begging) GoTo(CursorSpot, run: Math.Abs(_cx - X) > 350 * Scale); else Enter(CatState.Stretch, 1.8);
+    }
+
+    /// <summary>Says something festive.</summary>
+    public void Wish(string text)
+    {
+        if (State is CatState.Dragged or CatState.Home) return;
+        if (State is CatState.Sleep) Enter(CatState.Stretch, 1.8);
+        Say(text);
+        foreach (var q in Particles) if (q.Kind == ParticleKind.Text) q.Life = 5;
+        for (int i = 0; i < 3; i++) Emit(1, 0, ParticleKind.Heart);
+        Sounded?.Invoke(CatSound.Meow);
     }
 }

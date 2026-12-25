@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace DesktopCat;
 
-/// <summary>Checks of the guests, snowballs and the house.</summary>
+/// <summary>Checks of the guests, snowballs, the house and the holidays.</summary>
 static partial class DevCheck
 {
     static bool CheckLife(StringBuilder log)
@@ -16,7 +16,7 @@ static partial class DevCheck
         {
             ("guests in winter", () => Guests(Season.Winter, 0.9)), ("guests in summer", () => Guests(Season.Summer, 1.9)),
             ("guests in autumn", () => Guests(Season.Autumn, 0.9)),
-            ("snowballs", Snowballs), ("snowman", Snowman), ("house", House), ("house, called back", CalledBack),
+            ("snowballs", Snowballs), ("snowman", Snowman), ("house", House), ("house, called back", CalledBack), ("holidays", Holidays),
         };
         var results = new string[parts.Length];
         Parallel.For(0, parts.Length, i =>
@@ -163,6 +163,46 @@ static partial class DevCheck
         return Verdict(ok, "the door is where it is painted");
     }
 
+    static string Holidays()
+    {
+        var s = MakeScene(Season.Auto, DayPart.Auto, Weather.Clear, 4);
+        var cat = SceneCat(s, 4);
+        (int Rockets, int Sparks, bool Home, bool Said) Watch(DateTime from, double seconds)
+        {
+            int rockets = 0, sparks = 0;
+            bool home = false, said = false;
+            for (int i = 0; i < seconds * 30; i++)
+            {
+                var now = from.AddSeconds(i / 30.0);
+                cat.Hour = now.TimeOfDay.TotalHours;
+                LiveInScene(s, cat, 1 / 30.0, now);
+                rockets = Math.Max(rockets, s.Rockets.Count);
+                sparks = Math.Max(sparks, s.Sparks.Count);
+                home |= cat.Inside;
+                said |= cat.Particles.Exists(q => q.Text.StartsWith("С "));
+            }
+            return (rockets, sparks, home, said);
+        }
+        var plain = Watch(new DateTime(2026, 12, 30, 23, 50, 0), 60);
+        var eve = Watch(new DateTime(2026, 12, 31, 23, 40, 0), 1190);
+        var midnight = Watch(new DateTime(2027, 1, 1, 0, 0, 0), 240);
+        Watch(new DateTime(2027, 1, 1, 0, 30, 0), 20);
+        var later = Watch(new DateTime(2027, 1, 1, 0, 31, 0), 120);
+        bool ok = plain is (0, 0, _, false) && eve is (0, 0, false, false) && midnight is { Rockets: > 0, Sparks: > 80 and <= 900, Home: false, Said: true } && later is (0, 0, _, false);
+        s.Salute(10);
+        ok &= Watch(new DateTime(2027, 1, 5, 20, 0, 0), 9) is { Sparks: > 0 };
+        Watch(new DateTime(2027, 1, 5, 20, 1, 0), 20);
+
+        ok &= !s.IsBirthday && Scene.SameDay((29, 2), new DateTime(2027, 2, 28)) && !Scene.SameDay((29, 2), new DateTime(2028, 2, 28)) && Scene.SameDay((29, 2), new DateTime(2028, 2, 29));
+        s.Birthday = (12, 5);
+        var birthday = Watch(new DateTime(2027, 5, 12, 13, 0, 0), 60);
+        ok &= s.IsBirthday && birthday.Said;
+        s.Click(s.CakeX, s.Floor - 60, new[] { cat });
+        ok &= s.CandlesOutUntil > s.Time && s.Bits.Exists(q => q.Kind == BitKind.Confetti);
+        ok &= !Watch(new DateTime(2027, 5, 13, 13, 0, 0), 60).Said && !s.IsBirthday;
+        return Verdict(ok, $"most rockets {midnight.Rockets}, sparks {midnight.Sparks}");
+    }
+
     /// <summary>--life DIR: pictures of the same things.</summary>
     public static int DrawLife(string dir)
     {
@@ -218,6 +258,8 @@ static partial class DevCheck
                 return way < 1 ? c.State == CatState.Home && c.HomeWay > way : c.Inside && c.StateTime > 4;
             });
         Shot("owl", Season.Summer, DayPart.Night, Weather.Clear, Noon, (s, c, i) => s.OwlShow >= 1 && s.Time % 5.3 > 1 && s.Time % 7.1 > 1);
+        Shot("fireworks", Season.Winter, DayPart.Night, Weather.Clear, night, (s, c, i) => { if (i == 241) { s.SetSnowman(5, 1); s.Salute(60); } return i > 700 && s.Sparks.Count > 200 && s.Sparks[^1].Age is > 0.35 and < 0.6; });
+        Shot("birthday", Season.Summer, DayPart.Dusk, Weather.Clear, Noon, (s, c, i) => { s.Birthday = (1, 7); c.PartyHat = true; return i > 420 && s.Time > 6.8; });
         return 0;
     }
 }

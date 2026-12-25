@@ -119,6 +119,7 @@ public static partial class ScenePainter
             }
         }
         DrawMoon(dc, s, dark, clear);
+        DrawFireworks(dc, s);
 
         // Clouds in the colours of the hour; a grey sky has its own, so there only thin ones pass by
         double low = mix[0] + mix[2], night = mix[3] + mix[5] * 0.6 + mix[6], day = mix[1] + mix[4] + mix[5] * 0.4, grey = mix[4] + mix[5] + mix[6];
@@ -155,6 +156,8 @@ public static partial class ScenePainter
             }
         DrawHome(dc, s);
         DrawSnowman(dc, s);
+        DrawGifts(dc, s);
+        DrawCake(dc, s);
         DrawPrints(dc, s);
         DrawFire(dc, s, k, season);
         if (s.NewYear && s.Winter) foreach (var b in s.Branches) DrawGarland(dc, s, b, k);
@@ -234,6 +237,12 @@ public static partial class ScenePainter
                 dc.DrawPicture(s.Light > 0.4 ? "soft" : "soft#A9B8D8", new Rect(b.X - r, b.Y - r, r * 2, r * 2), Math.Min(1, left * 2) * 0.95);
                 break;
             }
+            case BitKind.Confetti:
+                dc.PushRotate(b.Phase, b.X, b.Y);
+                dc.DrawRectangle(Lit(s, FestiveBrush[(int)(b.Size * 50) % 5]).Faded(Math.Min(1, left * 4)), null,
+                    new Rect(b.X - b.Size * k, b.Y - b.Size * 0.6 * k * Math.Abs(Math.Cos(b.Age * 7 + b.Size)), b.Size * 2 * k, b.Size * 1.2 * k * Math.Abs(Math.Cos(b.Age * 7 + b.Size))));
+                dc.Pop();
+                break;
             case BitKind.Drop: dc.DrawEllipse(Lit(s, B("#DDEBF5")).Faded(0.65), null, at, b.Size * 0.8, b.Size * 0.8); break;
             case BitKind.Ember: dc.DrawEllipse(Ember.Faded(left), null, at, b.Size * k * 0.9, b.Size * k * 0.9); break;
             case BitKind.Glow:
