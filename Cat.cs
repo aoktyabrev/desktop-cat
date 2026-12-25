@@ -645,6 +645,7 @@ public sealed partial class Cat
     DesktopIcon? FindIcon(long id)
     {
         if (id == PreyId) return Prey;
+        if (id == SnowballId) return Snowball;
         foreach (var i in Icons) if (i.Id == id) return i;
         return null;
     }
@@ -720,6 +721,7 @@ public sealed partial class Cat
     {
         _targetX = Math.Clamp(OutOfFire(x), MinX, MaxX);
         _eatPlan = _firePlan = false;
+        _catchAt = 0;
         _hop = 0;
         Enter(run ? CatState.Run : CatState.Walk, 40);
     }
@@ -811,9 +813,11 @@ public sealed partial class Cat
                 }
                 double speed = (State == CatState.Run ? 330 : 62) * Scale;
                 double left = _targetX - X;
+                if (_catchAt > 0 && Time > _catchAt) { Enter(CatState.Idle, 0.4); break; }      // too far, it has fallen
                 if (Math.Abs(left) <= speed * dt + 1 || _t > _dur)
                 {
-                    if (_planned) Enter(CatState.Crouch, _ballFun > 0 ? 0.35 : R(0.5, 0.9));
+                    if (_catchAt > 0) { double at = _catchAt; Enter(CatState.Crouch, 9); _catchAt = at; }
+                    else if (_planned) Enter(CatState.Crouch, _ballFun > 0 ? 0.35 : R(0.5, 0.9));
                     else if (_eatPlan)
                     {
                         if (FoodReady) Enter(CatState.Eat, R(6, 10)); else Enter(CatState.Sit, 2);
@@ -861,6 +865,7 @@ public sealed partial class Cat
                 break;
 
             case CatState.Crouch:
+                if (_catchAt > 0) { WaitForSnow(); break; }
                 if (!_planned || !AimJump()) { Enter(CatState.Idle, R(0.5, 1.5)); break; }
                 if (Math.Abs(_jumpX - X) > 5 * Scale) _dir = Math.Sign(_jumpX - X);
                 if (_t > _dur) Leap();
@@ -874,7 +879,8 @@ public sealed partial class Cat
                 Y += VY * dt;
                 if (_toyId != 0 && VY >= 0)
                 {
-                    if (FindIcon(_toyId) is DesktopIcon swatted) Hit(swatted, push: true);
+                    if (FindIcon(_toyId) is DesktopIcon swatted && (_toyId != SnowballId || Math.Abs(swatted.CenterX - X) < 70 * Scale && Math.Abs(Y - swatted.CenterY - 80 * Scale) < 60 * Scale))
+                        Hit(swatted, push: true);
                     _toyId = 0;
                 }
                 if (Swatting && VY > 420 * Scale) Swatting = false;
@@ -1261,7 +1267,8 @@ public sealed partial class Cat
         double hx = X + p[P.HeadX] * _dir * Scale, hy = Y + p[P.HeadY] * Scale;
         // Before a jump the cat measures the distance with its eyes
         double gx = _cx, gy = _cy;
-        if (State == CatState.Crouch) { gx = _jumpX; gy = _jumpY; }
+        if (_catchAt > 0 && Snowball is DesktopIcon snow) { gx = snow.CenterX; gy = snow.CenterY; }
+        else if (State == CatState.Crouch) { gx = _jumpX; gy = _jumpY; }
         else if (_toyId != 0 && FindIcon(_toyId) is DesktopIcon icon) { gx = icon.CenterX; gy = icon.CenterY; }
         else if (Friend is Cat pal && (_visit != Visit.None || State is CatState.Spar or CatState.Tag)) { gx = pal.X; gy = pal.Y - 65 * Scale; }
         else if (_ballFun > 0 && Ball is Ball yarn) { gx = yarn.X; gy = yarn.Y - Ball.R * Scale; }

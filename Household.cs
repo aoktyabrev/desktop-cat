@@ -29,7 +29,7 @@ public sealed class Household : IDisposable
     {
         var w = new CatWindow(cat, title);
         cat.Sounded += s => Sounds?.Play(s, voice);
-        cat.IconHit += id => { if (id == Cat.PreyId) Scene.Caught(); };
+        cat.IconHit += id => { if (id == Cat.PreyId) Scene.Caught(); else if (id == Cat.SnowballId) Scene.BallCaught(); };
         w.MenuRequested += () => MenuRequested?.Invoke();
         _cats.Add(w);
         return w;
@@ -236,6 +236,26 @@ public sealed class Household : IDisposable
     }
 
     Bounds AreaOfScene;
+    bool _mouseWas, _clickBegan;
+    Native.POINT _pressed;
+    double _pressedAt;
+
+    /// <summary>A short click on the bare desktop goes to the wallpaper as well. The mouse is only looked at:
+    /// the desktop gets the click as usual.</summary>
+    void WatchClicks(double now, Native.POINT c)
+    {
+        bool down = _backdrop is { Alive: true } && !_backdropCovered && Native.MouseDown;
+        if (down == _mouseWas) return;
+        _mouseWas = down;
+        if (down)
+        {
+            _clickBegan = Native.IsDesktopAt(c) && (Icons is null || !System.Linq.Enumerable.Any(Icons.Icons,
+                i => Math.Abs(c.X - i.CenterX) < i.Size && c.Y > i.Top - 6 && c.Y < i.Top + i.Size * 1.9));
+            (_pressed, _pressedAt) = (c, now);
+        }
+        else if (_clickBegan && now - _pressedAt < 0.5 && Math.Abs(c.X - _pressed.X) + Math.Abs(c.Y - _pressed.Y) < 8)
+            Scene.Click(c.X, c.Y, _cats.FindAll(q => q.Visible).ConvertAll(q => q.Cat));
+    }
 
     /// <summary>In front of the wallpaper the cats and their things are lit by its sky and fire and cast shadows;
     /// on a window they look as usual.</summary>
@@ -319,6 +339,7 @@ public sealed class Household : IDisposable
             Native.GetCursorPos(out var c);
             bool toys = (_ballWindow?.Visible ?? false) || (_bowlWindow?.Visible ?? false) || (_boxWindow?.Visible ?? false);
             LightEverything(dt);
+            WatchClicks(now, c);
             if (toys && StepToys(Math.Min(dt, 0.05))) wait = 16;
             foreach (var w in _cats)
             {

@@ -65,7 +65,9 @@ public static partial class ScenePainter
         dc.DrawStill(1, key, q => { q.PushMask("mask-" + season, area); Scenery(q); q.Pop(); });
         dc.KeepPictures(n => !(n.StartsWith("winter") || n.StartsWith("spring") || n.StartsWith("summer") || n.StartsWith("autumn") || n.StartsWith("mask-") || n.StartsWith("glow-fire"))
             || n.EndsWith(season) || use.Exists(u => u.Name == n));
+        Used.Clear();
         DrawLife(dc, s, season);
+        dc.KeepPictures(n => !n.StartsWith("prop-") || Used.Contains(n));
     }
 
     static void DrawMoon(Canvas dc, Scene s, double dark, double clear)
@@ -151,12 +153,14 @@ public static partial class ScenePainter
                 double r = b.Size * 1.5 * k, left = 1 - b.Age / b.Life;
                 dc.DrawPicture(s.Light > 0.4 ? "soft" : "soft#5A6880", new Rect(b.X - r, b.Y - r, r * 2, r * 2), 0.42 * left * Math.Min(1, b.Age * 2));
             }
+        DrawSnowman(dc, s);
         DrawPrints(dc, s);
         DrawFire(dc, s, k, season);
         if (s.NewYear && s.Winter) foreach (var b in s.Branches) DrawGarland(dc, s, b, k);
         foreach (var b in s.Ground) DrawBit(dc, s, b, k);
         foreach (var b in s.Bits) if (b.Kind != BitKind.Smoke) DrawBit(dc, s, b, k);
         DrawGuest(dc, s, scale);
+        DrawBalls(dc, s, scale);
         DrawPrey(dc, s, k);
         DrawFall(dc, s, k);
     }

@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace DesktopCat;
 
-/// <summary>Checks of the guests.</summary>
+/// <summary>Checks of the guests and snowballs.</summary>
 static partial class DevCheck
 {
     static bool CheckLife(StringBuilder log)
@@ -16,6 +16,7 @@ static partial class DevCheck
         {
             ("guests in winter", () => Guests(Season.Winter, 0.9)), ("guests in summer", () => Guests(Season.Summer, 1.9)),
             ("guests in autumn", () => Guests(Season.Autumn, 0.9)),
+            ("snowballs", Snowballs), ("snowman", Snowman),
         };
         var results = new string[parts.Length];
         Parallel.For(0, parts.Length, i =>
@@ -61,6 +62,53 @@ static partial class DevCheck
             $"birds {birds}, hares {hares}, hunts {hunts}, leaps {leaps}, owls {owls}, looks at them {looked}, longest state {longest:F0} s");
     }
 
+    static string Snowballs()
+    {
+        var s = MakeScene(Season.Winter, DayPart.Day, Weather.Clear, 5);
+        var cat = SceneCat(s, 5);
+        cat.Scale = 0.9;
+        int caught = 0, thrown = 0, left = 0;
+        cat.IconHit += id => caught += id == Cat.SnowballId ? 1 : 0;
+        var dice = new Random(3);
+        for (int i = 0; i < 1500 * 60; i++)
+        {
+            cat.Hour = 12;
+            LiveInScene(s, cat, 1 / 60.0, Noon);
+            if (i % (15 * 60) != 0 || i == 0) continue;
+            left += s.Balls.Count;
+            s.Click(600 + dice.NextDouble() * 1300, s.PlaceY(1050 + dice.NextDouble() * 300), new[] { cat });
+            thrown += s.Balls.Count;
+        }
+        s.Click(1300, 300, new[] { cat });                     // the sky is not snow
+        int sky = s.Balls.Count;
+        s.SeasonChoice = Season.Summer;
+        LiveInScene(s, cat, 1 / 60.0, Noon);
+        s.Click(1300, s.PlaceY(1200), new[] { cat });
+        return Verdict(thrown > 90 && caught > thrown * 0.3 && left == 0 && sky == 0 && s.Balls.Count == 0, $"thrown {thrown}, caught {caught}, left in the air {left}");
+    }
+
+    static string Snowman()
+    {
+        var s = MakeScene(Season.Winter, DayPart.Day, Weather.Real);
+        int saved = 0;
+        s.SnowmanChanged += () => saved++;
+        void Wait(double hours, double degrees) { s.Report = new WeatherReport(1, 0, false, 5, degrees); for (int i = 0; i < hours * 3600; i++) s.Step(1, Noon, Array.Empty<Cat>()); }
+        Wait(0.01, -3);
+        for (int i = 0; i < 7; i++) s.Click(s.SnowmanX, s.SnowmanY - 20, Array.Empty<Cat>());
+        bool ok = s.SnowmanStage == 5 && s.SnowmanSize == 1 && saved == 7;
+        Wait(10, -3);
+        ok &= s.SnowmanSize == 1;
+        Wait(3, 3);
+        double half = s.SnowmanSize;
+        ok &= half is > 0.6 and < 0.85 && s.SnowmanStage == 5;
+        s.Click(s.SnowmanX, s.SnowmanY - 20, Array.Empty<Cat>());
+        ok &= s.SnowmanSize > half;
+        Wait(12, 3);
+        ok &= s.SnowmanStage == 0;
+        s.SetSnowman(9, double.NaN);
+        return Verdict(ok && s.SnowmanStage == 5 && s.SnowmanSize == 1, $"saved {saved} times, after three hours at +3 {half:P0}");
+    }
+
     /// <summary>--life DIR: pictures of the same things.</summary>
     public static int DrawLife(string dir)
     {
@@ -94,11 +142,17 @@ static partial class DevCheck
         }
         Shot("bird", Season.Winter, DayPart.Day, Weather.Cloudy, Noon, (s, c, i) =>
         {
+            if (i == 241) s.SetSnowman(5, 1);
             return i > 300 && s.Visitor is { Kind: GuestKind.Bird, Act: GuestAct.Rest } g && c.State == CatState.Stalk && Math.Abs(g.X - c.X) < 420 && c.StateTime > 1;
         });
         Shot("hare", Season.Autumn, DayPart.Dusk, Weather.Clear, Noon, (s, c, i) => s.Visitor is { Kind: GuestKind.Hare, Act: GuestAct.Leave, Hop: > 0.4 and < 0.6 } g && g.X is > 300 and < 2200 && c.State is CatState.Run or CatState.Stalk);
         Shot("hare-sits", Season.Winter, DayPart.Day, Weather.Clear, Noon, (s, c, i) => s.Visitor is { Kind: GuestKind.Hare, Act: GuestAct.Rest, Age: > 1 });
         Shot("tit", Season.Spring, DayPart.Day, Weather.Clear, Noon, (s, c, i) => s.Visitor is { Kind: GuestKind.Bird, Act: GuestAct.Rest, Age: > 1 } g && g.HomeY < 1200);
+        Shot("snowball", Season.Winter, DayPart.Day, Weather.Clear, Noon, (s, c, i) =>
+        {
+            if (i % 600 == 0) s.Click(c.X + 300, s.PlaceY(1200), new[] { c });
+            return c.Swatting && s.Balls.Count > 0 && Math.Abs(c.VY) < 90;
+        });
         Shot("owl", Season.Summer, DayPart.Night, Weather.Clear, Noon, (s, c, i) => s.OwlShow >= 1 && s.Time % 5.3 > 1 && s.Time % 7.1 > 1);
         return 0;
     }

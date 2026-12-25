@@ -2,11 +2,14 @@ using System;
 
 namespace DesktopCat;
 
-/// <summary>Guests in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
+/// <summary>Guests and snowman in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
 public static partial class ScenePainter
 {
     static readonly Brush Ink = B("#2B2226"), Dark = B("#17171C"), EyeShine = B("#F4F4F4");
     static Pen Edge(double w) => new(Ink, w);
+
+    /// <summary>Pictures of things drawn in this frame; those in the light of another hour are freed.</summary>
+    static readonly System.Collections.Generic.HashSet<string> Used = new();
 
     static StreamGeometry Shape(params (double X, double Y)[] p)
     {
@@ -18,6 +21,31 @@ public static partial class ScenePainter
         f.BeginFigure(Mid(0), true);
         for (int i = 1; i <= n; i++) f.QuadraticBezierTo(new Point(p[i % n].X, p[i % n].Y), Mid(i));
         return g;
+    }
+
+    /// <summary>A picture made for this program, standing on the ground at the point; 600 pixels are a metre.</summary>
+    static void DrawProp(Canvas dc, Scene s, string name, double x, double y, double wide, double tall, double lean = 0, double squash = 1)
+    {
+        var light = s.LightAt(x, y).Color;
+        string tint = light is { R: 1, G: 1, B: 1 } ? "" : $"#{(int)(light.R * 255):X2}{(int)(light.G * 255):X2}{(int)(light.B * 255):X2}";
+        double u = 300 * s.Zoom, w = wide * u * (1 + (1 - squash) * 0.35), h = tall * u * squash;
+        Used.Add(name + tint);
+        dc.PushRotate(lean, x, y);
+        dc.DrawPicture(name + tint, new Rect(x - w / 2, y - h + 12 * s.Zoom, w, h));
+        dc.Pop();
+    }
+
+    static void DrawSnowman(Canvas dc, Scene s)
+    {
+        if (!s.Winter) return;
+        double x = s.SnowmanX, y = s.SnowmanY, k = s.Zoom, lean = Math.Sin(s.SnowmanJolt * 16) * s.SnowmanJolt * 3;
+        dc.PushTranslate(x, y);
+        dc.PushScale(k, k);
+        ToyPainter.DrawShadow(dc, s.SnowmanStage == 0 ? 42 : 110, s.ShadowDepth * 0.6);
+        dc.Pop();
+        dc.Pop();
+        if (s.SnowmanStage == 0) DrawProp(dc, s, "prop-snowman1", x, y, 0.32, 0.37);
+        else DrawProp(dc, s, "prop-snowman" + s.SnowmanStage, x, y, 0.95, 1.0925, lean, s.SnowmanSize);
     }
 
     // ---------------------------------------------------------------- guests
@@ -165,5 +193,16 @@ public static partial class ScenePainter
         dc.DrawLine(whisker, new Point(9, 4), new Point(18, 6));
         dc.DrawLine(whisker, new Point(9, 3), new Point(18, 2));
         dc.Pop();
+    }
+
+    static void DrawBalls(Canvas dc, Scene s, double scale)
+    {
+        foreach (var b in s.Balls)
+        {
+            var c = new Point(b.X, b.Y);
+            double r = 7.5 * scale * Math.Min(1, 0.5 + b.Age * 3);
+            dc.DrawEllipse(Lit(s, B("#C3D0E4")), null, c, r, r);
+            dc.DrawEllipse(Snowy(s, "#FFFFFF"), null, new Point(c.X - r * 0.14, c.Y - r * 0.16), r * 0.82, r * 0.8);
+        }
     }
 }

@@ -59,6 +59,8 @@ static class Program
         home.SetBox(settings.Box, settings.BoxX);
         (home.Scene.SeasonChoice, home.Scene.WeatherChoice, home.Scene.DayChoice) = (settings.Season, settings.Weather, settings.DayPart);
         home.Scene.Town = settings.Town;
+        home.Scene.SetSnowman(settings.Snowman, settings.SnowmanSize);
+        home.Scene.SnowmanChanged += () => { (settings.Snowman, settings.SnowmanSize) = (home.Scene.SnowmanStage, Math.Round(home.Scene.SnowmanSize, 3)); settings.Save(); };
         home.HasBackdrop = settings.Backdrop;
         home.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
         home.BowlMoved += x => { settings.BowlX = x; settings.Save(); };

@@ -26,6 +26,8 @@ public sealed class Settings
     public Weather Weather { get; set; }
     public DayPart DayPart { get; set; }
     public Town? Town { get; set; }
+    public int Snowman { get; set; }
+    public double SnowmanSize { get; set; } = 1;
 
     string _file = "";
 

@@ -31,7 +31,7 @@ static partial class DevCheck
     static Cat SceneCat(Scene s, int seed)
     {
         var cat = new Cat(seed) { World = new Bounds(0, SceneW, 0, SceneFloor), X = 1500, Y = 1200 };
-        cat.IconHit += id => { if (id == Cat.PreyId) s.Caught(); };
+        cat.IconHit += id => { if (id == Cat.PreyId) s.Caught(); else if (id == Cat.SnowballId) s.BallCaught(); };
         return cat;
     }
 
@@ -190,6 +190,17 @@ static partial class DevCheck
                 System.Threading.Thread.Sleep(30);
             }
             log.AppendLine($"{n} frames, {busy / n:F2} ms each, worst {worst:F1} ms, processor {(System.Diagnostics.Process.GetCurrentProcess().TotalProcessorTime - cpu).TotalSeconds / 6:P1} of one core");
+            int bare = 0, agree = 0, all = 0;
+            var windows = Native.AppWindows();
+            for (int x = 40; x < scene.Width; x += 160)
+                for (int y = 40; y < scene.Floor; y += 160)
+                {
+                    bool desktop = Native.IsDesktopAt(new Native.POINT { X = x, Y = y }), free = !windows.Exists(w => x > w.Frame.Left && x < w.Frame.Right && y > w.Frame.Top && y < w.Frame.Bottom);
+                    all++;
+                    bare += desktop ? 1 : 0;
+                    agree += desktop == free ? 1 : 0;
+                }
+            log.AppendLine($"clicks: {bare} of {all} points are bare desktop, {agree} agree with the list of windows");
             log.AppendLine($"now: {scene.Season}, sunrise {scene.Sunrise:F1}, sunset {scene.Sunset:F1}, sun {scene.Sun:F2}, cloud {scene.Cloud:F2}, fall {scene.Fall:F2}");
         }
         // The whole household with the wallpaper, as in the real program

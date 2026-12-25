@@ -365,6 +365,9 @@ static partial class DevCheck
             Expect("real weather and town are saved", window.Scene.WeatherChoice == Weather.Real && Settings.Load(file) is { Weather: Weather.Real, Town: { Name: "Проверка", Latitude: 50, Longitude: 30 } });
             Item("Живые обои").PerformClick();
             Expect("wallpaper on", window.HasBackdrop && Settings.Load(file).Backdrop && Item("Погода").Available);
+            settings.Snowman = 3;
+            settings.Save();
+            Expect("snowman is saved", Settings.Load(file) is { Snowman: 3, SnowmanSize: 1 });
             Item("Живые обои").PerformClick();
             Expect("wallpaper off", !window.HasBackdrop && !Settings.Load(file).Backdrop);
             Item("Клубок").PerformClick();

@@ -26,6 +26,24 @@ static class Native
     [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr h, StringBuilder s, int max);
 
+    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32.dll")] static extern int GetSystemMetrics(int index);
+    [DllImport("user32.dll")] static extern IntPtr WindowFromPoint(POINT p);
+    [DllImport("user32.dll")] static extern IntPtr GetAncestor(IntPtr h, uint which);
+
+    /// <summary>Is the main mouse button down now?</summary>
+    public static bool MouseDown => GetAsyncKeyState(GetSystemMetrics(23) != 0 ? 2 : 1) < 0;
+
+    /// <summary>Is this point of the screen the desktop itself, with no window above it?</summary>
+    public static bool IsDesktopAt(POINT p)
+    {
+        IntPtr h = GetAncestor(WindowFromPoint(p), 2);
+        if (h == IntPtr.Zero) return false;
+        var name = new StringBuilder(64);
+        GetClassName(h, name, name.Capacity);
+        return name.ToString() is "Progman" or "WorkerW";
+    }
+
     delegate bool EnumProc(IntPtr h, IntPtr l);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);

@@ -15,11 +15,12 @@ public sealed class Guest
     public double FromX, FromY, HomeX, HomeY, Next = 1;
 }
 
+public sealed class Snowball { public double X, Y, VX, VY, Age; }
 
 /// <summary>What the cats hunt on the ground: the place and whether it is running away.</summary>
 public readonly record struct Quarry(double X, double Y, bool Flees);
 
-/// <summary>Guests.</summary>
+/// <summary>Guests, snowballs and the snowman.</summary>
 public sealed partial class Scene
 {
     double LifeScale = 1;
@@ -29,6 +30,7 @@ public sealed partial class Scene
     void ResetLife()
     {
         Visitor = null;
+        Balls.Clear();
         OwlShow = 0;
         _owlFor = 0;
     }
@@ -38,6 +40,8 @@ public sealed partial class Scene
         if (cats.Count > 0) LifeScale = cats[0].Scale;
         StepGuest(dt, cats);
         StepOwl(dt);
+        StepBalls(dt, cats);
+        StepSnowman(dt);
     }
 
     /// <summary>What a cat knows about the wallpaper. sees: is this place free of windows?</summary>
@@ -50,12 +54,13 @@ public sealed partial class Scene
         cat.Quarry = Visitor is { } g && g.Act != GuestAct.Arrive && !(g.Kind == GuestKind.Bird && g.Act == GuestAct.Leave) && sees(g.X, g.Y - 10)
             ? new Quarry(g.X, g.Y, g.Act == GuestAct.Leave) : null;
         cat.Wonder = OwlShow > 0.8 && sees(OwlX, OwlY) ? new Point(OwlX, OwlY) : null;
+        cat.Snowball = Balls.Count > 0 ? new DesktopIcon(Cat.SnowballId, Balls[0].X - 4, Balls[0].Y - 4, 8) : null;
     }
 
     /// <summary>The cat is not in front of the wallpaper: nothing there concerns it.</summary>
     public static void Forget(Cat cat)
     {
-        (cat.Prey, cat.FireX, cat.Quarry, cat.Wonder) = (null, null, null, null);
+        (cat.Prey, cat.FireX, cat.Quarry, cat.Wonder, cat.Snowball) = (null, null, null, null, null);
         cat.BadWeather = false;
     }
 
@@ -205,5 +210,100 @@ public sealed partial class Scene
             (OwlX, OwlY) = (PlaceX(h.X), PlaceY(h.Y));
         }
         OwlShow = Math.Clamp(OwlShow + (_owlFor > 0 && Light < 0.3 ? dt : -dt) * 1.5, 0, 1);
+    }
+
+    // ---------------------------------------------------------------- snowballs and the snowman
+
+    public List<Snowball> Balls { get; } = new();
+
+    /// <summary>The user has clicked the wallpaper.</summary>
+    public void Click(double x, double y, IReadOnlyList<Cat> cats)
+    {
+        double u = 300 * Zoom;                      // one metre
+        if (!Winter) return;
+        if (Math.Abs(x - SnowmanX) < 0.33 * u && y > SnowmanY - (SnowmanStage == 0 ? 0.35 : 1.15) * u && y < Floor) { Build(); return; }
+        if (y > PlaceY(1015) && y < Floor && Balls.Count < 3) Throw(x, y, cats);
+    }
+
+    void Throw(double x, double y, IReadOnlyList<Cat> cats)
+    {
+        const double g = 1000;
+        Cat? best = null;
+        foreach (var c in cats)
+            if (c.CanCatch && c.X >= 0 && c.X <= Width && (best is null || Math.Abs(c.X - x) < Math.Abs(best.X - x))) best = c;
+        double tx = x + R(-160, 160), ty = Floor, time = R(0.8, 1.1);
+        if (best is not null && Balls.Count == 0)
+        {
+            double k = best.Scale, stand = best.X + Math.Clamp((x - best.X) * 0.4, -230 * k, 230 * k);
+            int side = x < stand ? -1 : 1;
+            time = 1.05 + Math.Min(0.7, Math.Abs(x - best.X) / 2200);
+            if (best.CatchSnow(stand, side, time) is double real) (tx, ty) = (real + side * 32 * k, Floor - Cat.CatchHeight * k);
+        }
+        Balls.Add(new Snowball { X = x, Y = y, VX = (tx - x) / time, VY = (ty - y - 0.5 * g * time * time) / time });
+        Puff(x, y, 5, 60, LifeScale);
+    }
+
+    void StepBalls(double dt, IReadOnlyList<Cat> cats)
+    {
+        for (int i = Balls.Count - 1; i >= 0; i--)
+        {
+            var b = Balls[i];
+            b.Age += dt;
+            b.X += b.VX * dt;
+            b.Y += b.VY * dt + 500 * dt * dt;
+            b.VY += 1000 * dt;
+            bool gone = b.Y >= Floor;
+            if (!gone && b.VY > 0)
+                foreach (var c in cats)
+                    if (Math.Abs(b.X - c.X) < 40 * c.Scale && b.Y > c.Y - 52 * c.Scale && b.Y < c.Y) { c.Splat(); gone = true; break; }
+            if (!gone) continue;
+            Balls.RemoveAt(i);
+            Puff(b.X, Math.Min(b.Y, Floor), 16, 120, LifeScale);
+        }
+    }
+
+    /// <summary>A paw has met the snowball.</summary>
+    public void BallCaught()
+    {
+        if (Balls.Count == 0) return;
+        var b = Balls[0];
+        Balls.RemoveAt(0);
+        for (int i = 0; i < 3; i++) Puff(b.X, b.Y + 8, 9, 150, LifeScale);
+    }
+
+    public double SnowmanX => PlaceX(430);
+    public double SnowmanY => PlaceY(1366);
+    /// <summary>0 only a lump of snow, 1..3 balls, 4 a face, 5 ready.</summary>
+    public int SnowmanStage { get; private set; }
+    /// <summary>1 fresh, less when it has thawed.</summary>
+    public double SnowmanSize { get; private set; } = 1;
+    /// <summary>Shakes a little after every touch.</summary>
+    public double SnowmanJolt { get; private set; }
+    double _snowmanSaved = 1;
+    public event Action? SnowmanChanged;
+
+    public void SetSnowman(int stage, double size) =>
+        (SnowmanStage, SnowmanSize, _snowmanSaved) = (Math.Clamp(stage, 0, 5), double.IsFinite(size) ? Math.Clamp(size, 0.4, 1) : 1, size);
+
+    void Build()
+    {
+        if (SnowmanSize < 0.95) SnowmanSize = Math.Min(1, SnowmanSize + 0.25);
+        else if (SnowmanStage < 5) SnowmanStage++;
+        SnowmanJolt = 1;
+        Puff(SnowmanX, SnowmanY - 60 * Zoom * SnowmanStage, 14, 110, 1.4 * Zoom);
+        _snowmanSaved = SnowmanSize;
+        SnowmanChanged?.Invoke();
+    }
+
+    void StepSnowman(double dt)
+    {
+        SnowmanJolt = Math.Max(0, SnowmanJolt - dt * 1.4);
+        if (SnowmanStage == 0) return;
+        double warm = SeasonChoice == Season.Auto && !Winter ? 15 : Winter && WeatherChoice == Weather.Real && Report is { Degrees: > 0 } r ? r.Degrees * (r is { Fall: > 0, Snow: false } ? 2.5 : 1) : 0;
+        SnowmanSize -= warm * 0.03 * dt / 3600;             // at +3 it stands for about seven hours
+        if (SnowmanSize < 0.4) (SnowmanStage, SnowmanSize) = (0, 1);
+        else if (_snowmanSaved - SnowmanSize < 0.03) return;
+        _snowmanSaved = SnowmanSize;
+        SnowmanChanged?.Invoke();
     }
 }
