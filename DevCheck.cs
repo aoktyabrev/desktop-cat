@@ -39,7 +39,7 @@ static partial class DevCheck
         foreach (var part in parts) { ok &= part.Ok; log.Append(part.Log); }
         if (_lostTotal == 0) { ok = false; log.AppendLine("no window was ever closed underfoot"); }
         // Rare states depend on luck in a single run, but all runs together must cover everything
-        var missing = Enum.GetValues<CatState>().Where(s => parts.All(q => !q.Seen.Contains(s))).ToList();
+        var missing = Enum.GetValues<CatState>().Where(s => s != CatState.Home && parts.All(q => !q.Seen.Contains(s))).ToList();
         if (missing.Count > 0) { ok = false; log.AppendLine("never happened: " + string.Join(", ", missing)); }
         log.AppendLine(ok ? "OK" : "FAILED");
         File.WriteAllText(Path.Combine(dir, "report.txt"), log.ToString());
@@ -365,6 +365,7 @@ static partial class DevCheck
             Expect("real weather and town are saved", window.Scene.WeatherChoice == Weather.Real && Settings.Load(file) is { Weather: Weather.Real, Town: { Name: "Проверка", Latitude: 50, Longitude: 30 } });
             Item("Живые обои").PerformClick();
             Expect("wallpaper on", window.HasBackdrop && Settings.Load(file).Backdrop && Item("Погода").Available);
+            Expect("house is offered", Item("Отправить в домик").Available);
             settings.Snowman = 3;
             settings.Save();
             Expect("snowman is saved", Settings.Load(file) is { Snowman: 3, SnowmanSize: 1 });

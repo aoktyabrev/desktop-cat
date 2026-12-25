@@ -20,7 +20,7 @@ public sealed class Snowball { public double X, Y, VX, VY, Age; }
 /// <summary>What the cats hunt on the ground: the place and whether it is running away.</summary>
 public readonly record struct Quarry(double X, double Y, bool Flees);
 
-/// <summary>Guests, snowballs and the snowman.</summary>
+/// <summary>Guests, snowballs and the snowman, and the way to the house.</summary>
 public sealed partial class Scene
 {
     double LifeScale = 1;
@@ -55,13 +55,16 @@ public sealed partial class Scene
             ? new Quarry(g.X, g.Y, g.Act == GuestAct.Leave) : null;
         cat.Wonder = OwlShow > 0.8 && sees(OwlX, OwlY) ? new Point(OwlX, OwlY) : null;
         cat.Snowball = Balls.Count > 0 ? new DesktopIcon(Cat.SnowballId, Balls[0].X - 4, Balls[0].Y - 4, 8) : null;
+        cat.HouseX = PlaceX(DoorX);
+        cat.PathSide = 430 * Zoom;
+        cat.HouseSeen = sees(PlaceX(DoorX), PlaceY(970));
     }
 
     /// <summary>The cat is not in front of the wallpaper: nothing there concerns it.</summary>
     public static void Forget(Cat cat)
     {
-        (cat.Prey, cat.FireX, cat.Quarry, cat.Wonder, cat.Snowball) = (null, null, null, null, null);
-        cat.BadWeather = false;
+        (cat.Prey, cat.FireX, cat.Quarry, cat.Wonder, cat.Snowball, cat.HouseX) = (null, null, null, null, null, null);
+        cat.BadWeather = cat.HouseSeen = false;
     }
 
     // ---------------------------------------------------------------- guests
@@ -305,5 +308,19 @@ public sealed partial class Scene
         else if (_snowmanSaved - SnowmanSize < 0.03) return;
         _snowmanSaved = SnowmanSize;
         SnowmanChanged?.Invoke();
+    }
+
+    // ---------------------------------------------------------------- the house
+
+    /// <summary>The door in the picture; the ground there is at row 1008, the horizon at 942.</summary>
+    public const double DoorX = 988;
+    /// <summary>Cats on the way to the house or in it; they are drawn in the wallpaper, not in their windows.</summary>
+    public IReadOnlyList<Cat> AtHome = Array.Empty<Cat>();
+
+    /// <summary>Where a cat that has gone this part of the way is seen, and how much smaller it looks.</summary>
+    public (double X, double Y, double Scale) OnPath(Cat cat)
+    {
+        double scale = 9 / (9 + 52 * cat.HomeWay), from = (cat.X - PlaceX(1280)) / Zoom, to = (DoorX - 1280) * 61 / 9;
+        return (PlaceX(1280 + (from + (to - from) * cat.HomeWay) * scale), PlaceY(942 + 450 * scale), scale);
     }
 }

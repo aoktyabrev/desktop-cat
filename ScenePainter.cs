@@ -153,6 +153,7 @@ public static partial class ScenePainter
                 double r = b.Size * 1.5 * k, left = 1 - b.Age / b.Life;
                 dc.DrawPicture(s.Light > 0.4 ? "soft" : "soft#5A6880", new Rect(b.X - r, b.Y - r, r * 2, r * 2), 0.42 * left * Math.Min(1, b.Age * 2));
             }
+        DrawHome(dc, s);
         DrawSnowman(dc, s);
         DrawPrints(dc, s);
         DrawFire(dc, s, k, season);

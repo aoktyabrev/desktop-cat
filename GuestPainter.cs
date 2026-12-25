@@ -2,7 +2,7 @@ using System;
 
 namespace DesktopCat;
 
-/// <summary>Guests and snowman in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
+/// <summary>Guests, snowman and house in the living wallpaper. Animals are drawn in the manner of the cats.</summary>
 public static partial class ScenePainter
 {
     static readonly Brush Ink = B("#2B2226"), Dark = B("#17171C"), EyeShine = B("#F4F4F4");
@@ -46,6 +46,82 @@ public static partial class ScenePainter
         dc.Pop();
         if (s.SnowmanStage == 0) DrawProp(dc, s, "prop-snowman1", x, y, 0.32, 0.37);
         else DrawProp(dc, s, "prop-snowman" + s.SnowmanStage, x, y, 0.95, 1.0925, lean, s.SnowmanSize);
+    }
+
+    // ---------------------------------------------------------------- the house
+
+    static void DrawHome(Canvas dc, Scene s)
+    {
+        if (s.AtHome.Count == 0) return;
+        double k = s.Zoom;
+        Rect At(double x, double y, double w, double h) => new(s.PlaceX(x), s.PlaceY(y), w * k, h * k);
+        double open = 0;
+        foreach (var c in s.AtHome) if (!c.Inside) open = Math.Max(open, Math.Clamp((c.HomeWay - 0.88) / 0.07, 0, 1));
+        if (open > 0)
+        {
+            dc.DrawRectangle(B("#F5B25E").Faded(open), null, At(968, 913, 41, 91));
+            dc.DrawRectangle(B("#7A4A22").Faded(open * 0.55), null, At(968, 975, 41, 29));
+            dc.DrawRectangle(B("#5A2A12").Faded(open), null, At(962, 913, 7, 93));
+        }
+        for (int i = 0; i < s.AtHome.Count; i++)
+        {
+            var c = s.AtHome[i];
+            if (c.Inside)
+            {
+                // Sits at the window for a while, later only now and then
+                double t = c.StateTime, cycle = (t + i * 17) % 47, up = t < 14 ? Math.Min(1, t) * Math.Min(1, 14 - t) : cycle < 12 ? Math.Min(1, cycle) * Math.Min(1, 12 - cycle) : 0;
+                if (up > 0) DrawAtWindow(dc, s, i % 2 == 0 ? 917 : 1055, up, t);
+                continue;
+            }
+            var (x, y, scale) = s.OnPath(c);
+            dc.PushTranslate(x, y);
+            dc.PushScale(c.Scale * scale, c.Scale * scale);
+            if (c.HomeWay < 0.9) ToyPainter.DrawShadow(dc, 38, s.ShadowDepth);
+            dc.Light = s.LightAt(x, y);
+            CatPainter.Draw(dc, c);
+            dc.Light = Canvas.White;
+            dc.Pop();
+            dc.Pop();
+        }
+    }
+
+    /// <summary>The outline of a cat behind the lit window.</summary>
+    static void DrawAtWindow(Canvas dc, Scene s, double x, double up, double t)
+    {
+        dc.PushTranslate(s.PlaceX(x), s.PlaceY(953) + 26 * (1 - up) * s.Zoom);
+        dc.PushScale(s.Zoom, s.Zoom);
+        var frame = new StreamGeometry();
+        double low = -26 * (1 - up);
+        using (var f = frame.Open())
+        {
+            f.BeginFigure(new Point(-20, low), true);
+            f.LineTo(new Point(20, low)); f.LineTo(new Point(20, -40)); f.LineTo(new Point(-20, -40));
+        }
+        dc.PushClip(frame);
+        var shade = B("#3A1F0E").Faded(0.88);
+        double turn = Math.Sin(t * 0.5) * 1.6, ear = Math.Sin(t * 0.8) > 0.97 ? 1 : 0;
+        var tail = new StreamGeometry();
+        using (var f = tail.Open()) { f.BeginFigure(new Point(8, -2), false); f.QuadraticBezierTo(new Point(17, -4), new Point(14 + Math.Sin(t * 1.6) * 3, -17)); }
+        dc.DrawGeometry(null, new Pen(shade, 3), tail);
+        dc.DrawGeometry(shade, null, Shape((-10, 3), (-9, -8), (-5, -14), (5, -14), (9, -8), (10, 3)));
+        dc.DrawEllipse(shade, null, new Point(turn, -18), 8, 7);
+        foreach (int side in new[] { -1, 1 })
+        {
+            var g = new StreamGeometry();
+            using (var f = g.Open())
+            {
+                f.BeginFigure(new Point(turn + side * 1.6, -23.5), true);
+                f.LineTo(new Point(turn + side * (7 + (side > 0 ? ear : 0)), -31)); f.LineTo(new Point(turn + side * 7.6, -19));
+            }
+            dc.DrawGeometry(shade, null, g);
+        }
+        dc.Pop();
+        dc.Pop();
+        dc.Pop();
+        // The bars of the window are before the cat
+        var bar = B("#4A3020");
+        dc.DrawRectangle(bar, null, new Rect(s.PlaceX(x - 1.2), s.PlaceY(913), 2.4 * s.Zoom, 41 * s.Zoom));
+        dc.DrawRectangle(bar, null, new Rect(s.PlaceX(x - 21), s.PlaceY(932.3), 42 * s.Zoom, 2.4 * s.Zoom));
     }
 
     // ---------------------------------------------------------------- guests

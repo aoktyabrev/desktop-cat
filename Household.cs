@@ -231,7 +231,11 @@ public sealed class Household : IDisposable
         bool on = _backdrop is { Alive: true } && !_backdropCovered;
         foreach (var w in _cats)
         {
-            if (on && w.Cat.World == AreaOfScene) Scene.Tell(w.Cat, SeesDesktop); else Scene.Forget(w.Cat);
+            bool inScene = _backdrop is not null && w.Cat.World == AreaOfScene;
+            if (on && inScene) { Scene.Tell(w.Cat, SeesDesktop); continue; }
+            double? house = inScene ? Scene.PlaceX(Scene.DoorX) : null;
+            Scene.Forget(w.Cat);
+            w.Cat.HouseX = house;           // behind a window the house still stands, and a cat may be asleep in it
         }
     }
 
@@ -286,6 +290,7 @@ public sealed class Household : IDisposable
         _nextScene = now + 0.027;
         if (Scene.WeatherChoice == DesktopCat.Weather.Real) Weather.Refresh(Scene.Town);
         Scene.Report = Weather.For(Scene.Town);
+        Scene.AtHome = _cats.FindAll(q => q.Cat.State == CatState.Home && !_hiddenByUser).ConvertAll(q => q.Cat);
         Scene.Step(dt, DateTime.Now, _cats.FindAll(q => q.Visible).ConvertAll(q => q.Cat));
         ShareScene();
         if (_backdrop.Alive) _backdrop.Paint();
@@ -343,6 +348,12 @@ public sealed class Household : IDisposable
             if (toys && StepToys(Math.Min(dt, 0.05))) wait = 16;
             foreach (var w in _cats)
             {
+                if (w.Cat.State == CatState.Home)
+                {
+                    w.Live(now, c);
+                    if (w.Cat.State == CatState.Home) { w.Visible = false; continue; }
+                    w.Visible = _started && !w.Covered;
+                }
                 if (!w.Visible) continue;
                 wait = Math.Min(wait, w.Frame(now, Size, now < _ridingUntil, c));
                 purring |= w.Cat.Purring;
@@ -424,7 +435,7 @@ public sealed class Household : IDisposable
 
     void UpdateVisibility()
     {
-        foreach (var w in _cats) w.Visible = _started && !_hiddenByUser && !w.Covered;
+        foreach (var w in _cats) w.Visible = _started && !_hiddenByUser && !w.Covered && w.Cat.State != CatState.Home;
         ShowToys();
     }
 }

@@ -37,6 +37,15 @@ public sealed class CatWindow(Cat cat, string title) : Overlay(title)
         return wait;
     }
 
+    /// <summary>The cat is in the wallpaper: it lives on without a picture of its own.</summary>
+    internal void Live(double now, Native.POINT cursor)
+    {
+        double dt = now - _last;
+        _last = now;
+        _next = 0;
+        if (dt > 0) Cat.Step(Math.Min(dt, 0.1), cursor.X, cursor.Y);
+    }
+
     public void Place(double size)
     {
         double k = Cat.Scale = size * Dpi;

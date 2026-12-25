@@ -7,7 +7,7 @@ using System.Threading.Tasks;
 
 namespace DesktopCat;
 
-/// <summary>Checks of the guests and snowballs.</summary>
+/// <summary>Checks of the guests, snowballs and the house.</summary>
 static partial class DevCheck
 {
     static bool CheckLife(StringBuilder log)
@@ -16,7 +16,7 @@ static partial class DevCheck
         {
             ("guests in winter", () => Guests(Season.Winter, 0.9)), ("guests in summer", () => Guests(Season.Summer, 1.9)),
             ("guests in autumn", () => Guests(Season.Autumn, 0.9)),
-            ("snowballs", Snowballs), ("snowman", Snowman),
+            ("snowballs", Snowballs), ("snowman", Snowman), ("house", House), ("house, called back", CalledBack),
         };
         var results = new string[parts.Length];
         Parallel.For(0, parts.Length, i =>
@@ -54,7 +54,7 @@ static partial class DevCheck
             owl = s.OwlShow;
             if (cat.State == CatState.Sit && before != CatState.Sit && cat.Wonder is not null) looked++;
             stuck = cat.State == before ? stuck + dt : 0;
-            if (cat.State != CatState.Sleep) longest = Math.Max(longest, stuck);
+            if (cat.State is not (CatState.Sleep or CatState.Home)) longest = Math.Max(longest, stuck);
             before = cat.State;
             if (!double.IsFinite(cat.X + cat.Y)) return "WRONG, the cat is lost";
         }
@@ -109,10 +109,65 @@ static partial class DevCheck
         return Verdict(ok && s.SnowmanStage == 5 && s.SnowmanSize == 1, $"saved {saved} times, after three hours at +3 {half:P0}");
     }
 
+    static string House()
+    {
+        var s = MakeScene(Season.Winter, DayPart.Auto, Weather.Clear, 4);
+        var cat = SceneCat(s, 4);
+        cat.Scale = 0.9;
+        double night = 0, day = 0, dayAll = 0, nightAll = 0;
+        int trips = 0;
+        var before = CatState.Idle;
+        var start = new DateTime(2026, 2, 1, 12, 0, 0);
+        for (int i = 0; i < 48 * 3600 * 4; i++)                 // two days, four steps a second are enough for the plan
+        {
+            var now = start.AddSeconds(i / 4.0);
+            cat.Hour = now.TimeOfDay.TotalHours;
+            LiveInScene(s, cat, 0.05, now);
+            if (cat.State == CatState.Home && before != CatState.Home) trips++;
+            before = cat.State;
+            if (now.Hour is >= 1 and < 6) { nightAll++; night += cat.Inside ? 1 : 0; }
+            if (now.Hour is >= 9 and < 21) { dayAll++; day += cat.Inside ? 1 : 0; }
+        }
+        return Verdict(night / nightAll > 0.8 && day / dayAll < 0.5 && trips >= 2, $"inside {night / nightAll:P0} of the night and {day / dayAll:P0} of the day, trips {trips}");
+    }
+
+    static string CalledBack()
+    {
+        var s = MakeScene(Season.Winter, DayPart.Night, Weather.Clear, 4);
+        var cat = SceneCat(s, 4);
+        cat.Scale = 0.9;
+        cat.Hour = 2;
+        var now = new DateTime(2026, 2, 1, 2, 0, 0);
+        bool Until(Func<bool> done, double seconds)
+        {
+            for (int i = 0; i < seconds * 60; i++) { if (done()) return true; LiveInScene(s, cat, 1 / 60.0, now); }
+            return done();
+        }
+        bool Send() => Until(() => { if (cat.State != CatState.Home) cat.SendHome(); return cat.Inside; }, 120);
+        bool ok = Until(() => cat.Support == 0 && cat.State != CatState.Air, 20) && Send();
+        var (x, y, scale) = s.OnPath(cat);
+        ok &= Math.Abs(x - s.PlaceX(Scene.DoorX)) < 1 && Math.Abs(y - s.PlaceY(1008)) < 2 && scale is > 0.14 and < 0.15;
+        cat.Call();
+        ok &= Until(() => cat.State != CatState.Home, 12) && s.OnPath(cat).Scale == 1;
+        foreach (var act in new Action[] { cat.Play, cat.OfferFood, cat.ToggleSleep })
+        {
+            ok &= Until(() => cat.State is not (CatState.Stalk or CatState.Wiggle), 60) && Send();
+            act();
+            ok &= Until(() => cat.State != CatState.Home, 12);
+        }
+        ok &= Send();
+        // The wallpaper is switched off: the cat is back at once
+        Scene.Forget(cat);
+        cat.Step(1 / 60.0, 0, 0);
+        ok &= cat.State != CatState.Home && cat.X > 0 && cat.X < SceneW;
+        return Verdict(ok, "the door is where it is painted");
+    }
+
     /// <summary>--life DIR: pictures of the same things.</summary>
     public static int DrawLife(string dir)
     {
         Directory.CreateDirectory(dir);
+        var night = new DateTime(2026, 12, 25, 22, 0, 0);
         void Shot(string name, Season season, DayPart part, Weather weather, DateTime now, Func<Scene, Cat, int, bool> ready)
         {
             var s = MakeScene(season, part, weather, 3);
@@ -129,13 +184,16 @@ static partial class DevCheck
             for (int f = 0; f < 2; f++) canvas.Paint(dc =>
             {
                 ScenePainter.Draw(dc, s);
-                dc.PushTranslate(cat.X, cat.Y);
-                dc.PushScale(cat.Scale, cat.Scale);
-                if (cat.State != CatState.Air) ToyPainter.DrawShadow(dc, 38, s.ShadowDepth);
-                dc.Light = s.LightAt(cat.X, cat.Y);
-                CatPainter.Draw(dc, cat);
-                dc.Pop();
-                dc.Pop();
+                if (cat.State != CatState.Home)
+                {
+                    dc.PushTranslate(cat.X, cat.Y);
+                    dc.PushScale(cat.Scale, cat.Scale);
+                    if (cat.State != CatState.Air) ToyPainter.DrawShadow(dc, 38, s.ShadowDepth);
+                    dc.Light = s.LightAt(cat.X, cat.Y);
+                    CatPainter.Draw(dc, cat);
+                    dc.Pop();
+                    dc.Pop();
+                }
                 dc.DrawRectangle(new Brush("#20242C"), null, new Rect(0, SceneFloor, SceneW, SceneH - SceneFloor));
             });
             canvas.SavePng(Path.Combine(dir, name + (found ? "" : "-not-found") + ".png"));
@@ -153,6 +211,12 @@ static partial class DevCheck
             if (i % 600 == 0) s.Click(c.X + 300, s.PlaceY(1200), new[] { c });
             return c.Swatting && s.Balls.Count > 0 && Math.Abs(c.VY) < 90;
         });
+        foreach (var (name, way) in new[] { ("path", 0.12), ("door", 0.95), ("window", 1.0) })
+            Shot(name, Season.Winter, DayPart.Night, Weather.Clear, night, (s, c, i) =>
+            {
+                if (c.State != CatState.Home) c.SendHome();
+                return way < 1 ? c.State == CatState.Home && c.HomeWay > way : c.Inside && c.StateTime > 4;
+            });
         Shot("owl", Season.Summer, DayPart.Night, Weather.Clear, Noon, (s, c, i) => s.OwlShow >= 1 && s.Time % 5.3 > 1 && s.Time % 7.1 > 1);
         return 0;
     }

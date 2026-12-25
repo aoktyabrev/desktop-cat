@@ -44,8 +44,14 @@ static class TrayMenu
         });
         var sleep = menu.Items.Add("Уложить спать", null, (_, _) =>
         {
-            bool wake = home.Cats.All(q => q.State == CatState.Sleep);
-            foreach (var c in home.Cats) if (wake || c.State != CatState.Sleep) c.ToggleSleep();
+            bool wake = home.Cats.All(q => q.Asleep);
+            foreach (var c in home.Cats) if (wake || !c.Asleep) c.ToggleSleep();
+        });
+        var house = menu.Items.Add("Отправить в домик", null, (_, _) =>
+        {
+            home.HiddenByUser = false;
+            bool back = home.Cats.All(q => q.State == CatState.Home);
+            foreach (var c in home.Cats) if (back) c.ComeOut(); else c.SendHome();
         });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -116,6 +122,7 @@ static class TrayMenu
         });
         menu.Items.Add(town);
         look.Add(town);
+        look.Add((Forms.ToolStripMenuItem)house);
         foreach (var i in look) i.Visible = settings.Backdrop;
         menu.Items.Add(new Forms.ToolStripSeparator());
 
@@ -126,7 +133,8 @@ static class TrayMenu
 
         menu.Opening += (_, _) =>
         {
-            sleep.Text = home.Cats.All(q => q.State == CatState.Sleep) ? "Разбудить" : "Уложить спать";
+            house.Text = home.Cats.All(q => q.State == CatState.Home) ? "Позвать из домика" : "Отправить в домик";
+            sleep.Text = home.Cats.All(q => q.Asleep) ? "Разбудить" : "Уложить спать";
             start.Checked = autostart.Enabled;
             town.Text = settings.Town is not Town t ? "Город…" : home.Weather.For(t) is WeatherReport r ? $"Город: {t.Name}, {r.Words}" : $"Город: {t.Name}";
             hide.Text = home.HiddenByUser ? "Показать" : "Спрятать";

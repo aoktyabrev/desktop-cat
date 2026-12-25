@@ -25,7 +25,9 @@ static partial class DevCheck
         s.Tell(cat, (_, _) => true);
         cat.Platforms = Ledges.Find(s.Perches().ToList(), cat.World, 100 * cat.Scale, 110 * cat.Scale);
         cat.Step(dt, 100, 100);
-        s.Step(dt, now, new[] { cat });
+        bool home = cat.State == CatState.Home;
+        s.AtHome = home ? new[] { cat } : Array.Empty<Cat>();
+        s.Step(dt, now, home ? Array.Empty<Cat>() : new[] { cat });
     }
 
     static Cat SceneCat(Scene s, int seed)

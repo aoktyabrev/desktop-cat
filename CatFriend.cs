@@ -48,7 +48,7 @@ public sealed partial class Cat
     /// <summary>When both come to the cursor, they stop on its two sides.</summary>
     double CursorSpot => Friend is Cat f && f.World == World ? _cx + (X < f.X ? -45 : 45) * Scale : _cx;
 
-    bool Crowded => SamePlace && GapToFriend < 45 * Scale && Friend!.State != CatState.Walk;
+    bool Crowded => SamePlace && GapToFriend < 45 * Scale && Friend!.State is not (CatState.Walk or CatState.Home);
 
     bool BoxTaken => Friend is Cat f && f.World == World && (f.State == CatState.Box || f._hop == 1);
 
