@@ -39,7 +39,7 @@ public sealed class Brush
 {
     internal readonly Color4 Color;
 
-    Brush(Color4 c) => Color = c;
+    internal Brush(Color4 c) => Color = c;
     public Brush Faded(double alpha) => new(new Color4(Color.R, Color.G, Color.B, Color.A * (float)alpha));
 
     public Brush(string hex)
@@ -187,9 +187,112 @@ public sealed class Canvas : IDisposable
 
     int _failures;
 
+    // ---------------------------------------------------------------- pictures from the program file
+
+    readonly Dictionary<string, ID2D1Bitmap> _pictures = new();
+
+    /// <summary>Pictures are named by their file. "mask-…" is white with the brightness as opacity, "glow-…" is light on
+    /// black and becomes the more transparent the darker it is. "name#RRGGBB" is the same picture in that light.</summary>
+    ID2D1Bitmap PictureOf(string name)
+    {
+        if (_pictures.TryGetValue(name, out var ready)) return ready;
+        string[] parts = name.Split('#');
+        var all = typeof(Canvas).Assembly;
+        using var stream = all.GetManifestResourceStream($"scene.{parts[0]}.jpg") ?? all.GetManifestResourceStream($"scene.{parts[0]}.png")
+            ?? throw new System.IO.FileNotFoundException("no picture " + name);
+        using var file = new System.Drawing.Bitmap(stream);
+        var area = new System.Drawing.Rectangle(0, 0, file.Width, file.Height);
+        var data = file.LockBits(area, System.Drawing.Imaging.ImageLockMode.ReadOnly, System.Drawing.Imaging.PixelFormat.Format32bppPArgb);
+        var bytes = new byte[data.Stride * data.Height];
+        Marshal.Copy(data.Scan0, bytes, 0, bytes.Length);
+        file.UnlockBits(data);
+        if (name.StartsWith("mask-")) for (int i = 0; i < bytes.Length; i += 4) bytes[i] = bytes[i + 2] = bytes[i + 3] = bytes[i + 1];
+        else if (name.StartsWith("glow-"))
+            for (int i = 0; i < bytes.Length; i += 4)
+            {
+                int bright = Math.Max(bytes[i], Math.Max(bytes[i + 1], bytes[i + 2]));
+                if (bright < 8) bytes[i] = bytes[i + 1] = bytes[i + 2] = bytes[i + 3] = 0;       // noise of the compression
+                else bytes[i + 3] = (byte)(bright * 0.55);      // less cover than colour: the light is added to what is there
+            }
+        if (parts.Length > 1)
+        {
+            var c = new Brush(parts[1]).Color;
+            for (int i = 0; i < bytes.Length; i += 4) { bytes[i] = (byte)(bytes[i] * c.B); bytes[i + 1] = (byte)(bytes[i + 1] * c.G); bytes[i + 2] = (byte)(bytes[i + 2] * c.R); }
+        }
+        var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
+        try
+        {
+            return _pictures[name] = _target!.CreateBitmap(new SizeI(data.Width, data.Height), pin.AddrOfPinnedObject(), (uint)data.Stride,
+                new BitmapProperties(new PixelFormat(Vortice.DXGI.Format.B8G8R8A8_UNorm, Vortice.DCommon.AlphaMode.Premultiplied)));
+        }
+        finally { pin.Free(); }
+    }
+
+    /// <summary>Draws a picture, or the given part of it, into the area.</summary>
+    public void DrawPicture(string name, Rect to, double opacity = 1, Rect? part = null) =>
+        _target!.DrawBitmap(PictureOf(name), to.R, (float)opacity, BitmapInterpolationMode.Linear, part?.R);
+
+    /// <summary>Everything until Pop is seen only where the mask picture, stretched over the area, is white.</summary>
+    public void PushMask(string name, Rect area)
+    {
+        var picture = PictureOf(name);
+        using var brush = _target!.CreateBitmapBrush(picture);
+        brush.Transform = Matrix3x2.CreateScale((float)(area.Width / picture.PixelSize.Width), (float)(area.Height / picture.PixelSize.Height))
+            * Matrix3x2.CreateTranslation((float)area.X, (float)area.Y);
+        _stack.Push((_target.Transform, true));
+        _target.PushLayer(new LayerParameters
+        {
+            ContentBounds = new RawRectF(-1e6f, -1e6f, 1e6f, 1e6f), MaskTransform = Matrix3x2.Identity, Opacity = 1, OpacityBrush = brush
+        }, null!);
+    }
+
+    /// <summary>Frees the pictures that are not needed any more: a full-size one takes 16 MB.</summary>
+    public void KeepPictures(Predicate<string> needed)
+    {
+        foreach (string name in new List<string>(_pictures.Keys))
+            if (!needed(name)) { _pictures[name].Dispose(); _pictures.Remove(name); }
+    }
+
+    // ---------------------------------------------------------------- still parts
+
+    readonly Dictionary<int, (long Key, ID2D1BitmapRenderTarget Picture, ID2D1Bitmap Bitmap)> _stills = new();
+
+    /// <summary>A part of the picture that seldom changes: painted again only with a new key,
+    /// in the other frames shown from memory. Not for use inside another still part.</summary>
+    public void DrawStill(int slot, long key, Action<Canvas> paint)
+    {
+        if (!_stills.TryGetValue(slot, out var still) || still.Key != key)
+        {
+            var picture = still.Picture ?? _target!.CreateCompatibleRenderTarget();
+            var shown = still.Bitmap ?? picture.Bitmap;        // one object for the whole life of the picture
+            var (target, lines, rounds) = (_target!, _lines, _rounds);
+            // Its gradients are used once, so they are not kept with the others
+            (_target, _lines, _rounds) = (picture, new(), new());
+            try
+            {
+                picture.BeginDraw();
+                picture.Transform = Matrix3x2.Identity;
+                picture.Clear(new Color4(0, 0, 0, 0));
+                paint(this);
+                picture.EndDraw();
+            }
+            finally
+            {
+                foreach (var b in _lines.Values) b.Dispose();
+                foreach (var b in _rounds.Values) b.Dispose();
+                (_target, _lines, _rounds) = (target, lines, rounds);
+                _stills[slot] = (key, picture, shown);
+            }
+        }
+        _target!.DrawBitmap(_stills[slot].Bitmap);
+    }
+
     void DropTarget()
     {
         if (_target is null) return;
+        foreach (var s in _stills.Values) { s.Bitmap.Dispose(); s.Picture.Dispose(); }
+        _stills.Clear();
+        KeepPictures(_ => false);
         foreach (var b in _lines.Values) b.Dispose();
         foreach (var b in _rounds.Values) b.Dispose();
         _lines.Clear();
@@ -227,6 +330,7 @@ public sealed class Canvas : IDisposable
     public void PushScale(double x, double y) => Push(Matrix3x2.CreateScale((float)x, (float)y));
     public void PushRotate(double degrees, double x = 0, double y = 0) => Push(Matrix3x2.CreateRotation((float)(degrees * Math.PI / 180), new Vector2((float)x, (float)y)));
     public void PushClip(Geometry g) => PushLayer(g, 1, g.Native.GetBounds());
+    public void PushOpacity(double opacity, Rect area) => PushLayer(null, opacity, area.R);
     public void PushOpacity(double opacity) => PushLayer(null, opacity, new RawRectF(-1e6f, -1e6f, 1e6f, 1e6f));
 
     void PushLayer(Geometry? mask, double opacity, RawRectF bounds)
@@ -248,7 +352,24 @@ public sealed class Canvas : IDisposable
 
     // ---------------------------------------------------------------- shapes
 
-    ID2D1SolidColorBrush Ink(Brush b) { _brush.Color = b.Color; return _brush; }
+    /// <summary>Light that falls on everything drawn from now on; white changes nothing.</summary>
+    public Brush Light = White;
+    public static readonly Brush White = new("#FFFFFF");
+    Brush _rampLight = White;
+
+    static Color4 Lit(Color4 c, Color4 light) => new(c.R * light.R, c.G * light.G, c.B * light.B, c.A);
+    ID2D1SolidColorBrush Ink(Brush b) { _brush.Color = Light == White ? b.Color : Lit(b.Color, Light.Color); return _brush; }
+
+    /// <summary>The kept gradients were made for one light only.</summary>
+    void MatchLight()
+    {
+        if (_rampLight == Light) return;
+        _rampLight = Light;
+        foreach (var b in _lines.Values) b.Dispose();
+        foreach (var b in _rounds.Values) b.Dispose();
+        _lines.Clear();
+        _rounds.Clear();
+    }
     static ID2D1StrokeStyle Style(Pen p) => p.Round ? RoundStroke : null!;
 
     public void DrawGeometry(Brush? fill, Pen? pen, Geometry g)
@@ -257,15 +378,15 @@ public sealed class Canvas : IDisposable
         if (pen is not null) _target!.DrawGeometry(g.Native, Ink(pen.Brush), (float)pen.Width, Style(pen));
     }
 
-    readonly Dictionary<Ramp, ID2D1LinearGradientBrush> _lines = new();
-    readonly Dictionary<Ramp, ID2D1RadialGradientBrush> _rounds = new();
+    Dictionary<Ramp, ID2D1LinearGradientBrush> _lines = new();
+    Dictionary<Ramp, ID2D1RadialGradientBrush> _rounds = new();
 
     ID2D1GradientStopCollection StopsOf(Ramp ramp)
     {
         var stops = new GradientStop[ramp.Stops.Length];
         for (int i = 0; i < stops.Length; i++)
         {
-            var c = ramp.Stops[i].Colour.Color;
+            var c = Lit(ramp.Stops[i].Colour.Color, Light.Color);
             stops[i] = new GradientStop { Position = (float)ramp.Stops[i].At, Color = new Color4(c.R, c.G, c.B, c.A * (float)ramp.Stops[i].Alpha) };
         }
         return _target!.CreateGradientStopCollection(stops);
@@ -274,6 +395,7 @@ public sealed class Canvas : IDisposable
     /// <summary>Fills the area with a gradient from one point to the other.</summary>
     public void ShadeLine(Ramp ramp, Point from, Point to, Geometry area)
     {
+        MatchLight();
         if (!_lines.TryGetValue(ramp, out var brush))
         {
             using var stops = StopsOf(ramp);
@@ -286,6 +408,7 @@ public sealed class Canvas : IDisposable
     /// <summary>Fills the area with a gradient outwards from the centre.</summary>
     public void ShadeRound(Ramp ramp, Point centre, double rx, double ry, Geometry area)
     {
+        MatchLight();
         if (!_rounds.TryGetValue(ramp, out var brush))
         {
             using var stops = StopsOf(ramp);
