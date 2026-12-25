@@ -14,6 +14,7 @@
     <ConcurrentGarbageCollection>false</ConcurrentGarbageCollection>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="assets\*.wav" LogicalName="sounds.%(Filename)%(Extension)" />
     <PackageReference Include="Vortice.Direct2D1" Version="3.6.2" />
     <PackageReference Include="Vortice.Direct3D11" Version="3.6.2" />
     <PackageReference Include="Vortice.DirectComposition" Version="3.6.2" />

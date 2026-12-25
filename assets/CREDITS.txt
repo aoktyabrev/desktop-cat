@@ -1,0 +1,8 @@
+Cat sounds from freesound.org, all published under Creative Commons 0
+(https://creativecommons.org/publicdomain/zero/1.0/). Trimmed, filtered and levelled.
+
+meow.wav   Cat Meow            Mafon2       https://freesound.org/people/Mafon2/sounds/436541/
+meow2.wav  cat-meow-annoyed    steprock     https://freesound.org/people/steprock/sounds/845517/
+ask.wav    cat meow            tuberatanka  https://freesound.org/people/tuberatanka/sounds/110011/
+chirp.wav  Cat trill 4         MBPL         https://freesound.org/people/MBPL/sounds/668825/
+purr.wav   Cat purr.wav        Trautwein    https://freesound.org/people/Trautwein/sounds/260881/

@@ -56,7 +56,7 @@ static class TrayMenu
         });
         Choice("Размер", new[] { ("Маленькая", 0.9), ("Средняя", 1.3), ("Большая", 1.9) }, () => settings.Size,
             v => { settings.Size = v; window.SetSize(v); });
-        Choice("Звук", new[] { ("Выключен", 0.0), ("Тихо", 0.25), ("Средне", 0.5), ("Громко", 1.0) }, () => settings.Volume,
+        Choice("Звук", new[] { ("Выключен", 0.0), ("Тихо", 0.08), ("Средне", 0.25), ("Громко", 0.6) }, () => settings.Volume,
             v => { settings.Volume = v; sounds.Volume = v; sounds.Play(CatSound.Meow); });
         menu.Items.Add(new Forms.ToolStripSeparator());
 

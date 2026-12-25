@@ -10,7 +10,7 @@ public sealed class Settings
 {
     public double Size { get; set; } = 1.3;
     public string Coat { get; set; } = "ginger";
-    public double Volume { get; set; } = 0.25;
+    public double Volume { get; set; } = 0.08;
     public bool HuntCursor { get; set; } = true;
     public bool ClimbWindows { get; set; } = true;
     public bool PlayWithIcons { get; set; } = true;
@@ -32,7 +32,7 @@ public sealed class Settings
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { s = new(); }
         s._file = file;
         s.Size = double.IsFinite(s.Size) ? Math.Clamp(s.Size, 0.5, 3) : 1.3;
-        s.Volume = double.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0, 1) : 0.25;
+        s.Volume = double.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0, 1) : 0.08;
         return s;
     }
 

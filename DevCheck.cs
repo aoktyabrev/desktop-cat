@@ -21,7 +21,6 @@ static class DevCheck
         ok &= DrawSteps(CatState.Walk, 5, Path.Combine(dir, "walk.png"), log);
         ok &= DrawSteps(CatState.Run, 2, Path.Combine(dir, "run.png"), log);
         DrawToyScenes(Path.Combine(dir, "toys.png"));
-        Sounds.Generate(Path.Combine(dir, "sounds"));
         ok &= CheckLedges(log);
         ok &= CheckIconRows(log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[5];
@@ -362,7 +361,7 @@ static class DevCheck
             File.WriteAllText(file, "{broken");
             Expect("broken settings fall back to defaults", Settings.Load(file).Size == 1.3);
 
-            foreach (string name in new[] { "meow", "ask", "chirp", "purr" })
+            foreach (string name in new[] { "meow", "meow2", "ask", "chirp", "purr" })
             {
                 sounds.Test(name);
                 await Task.Delay(300);
