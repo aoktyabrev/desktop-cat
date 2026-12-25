@@ -1179,12 +1179,12 @@ public sealed class Cat
         double speed = State == CatState.Spin ? 210 : State is CatState.Walk or CatState.Run or CatState.Stalk or CatState.Chase ? Math.Abs(VX) / Scale : 0;
         _gaitAmount += ((speed > 1 ? 1 : 0) - _gaitAmount) * (1 - Math.Exp(-dt * 10));
         bool run = speed > 180;
-        double stride = run ? 46 : 24;
+        double stride = run ? 50 : State == CatState.Walk ? 30 : 24;
         // Cadence follows the ground speed, so paws do not slide
         _gait = (_gait + speed * dt * StanceShare / stride) % 1;
         if (_gaitAmount < 0.01) return;
 
-        double a = _gaitAmount, lift = run ? 13 : 7;
+        double a = _gaitAmount, lift = run ? 14 : 8.5;
         void Foot(P x, P y, double phase)
         {
             double f = (_gait + phase) % 1, ox, oy = 0;
@@ -1193,7 +1193,7 @@ public sealed class Cat
             {
                 double s = (f - StanceShare) / (1 - StanceShare);
                 ox = -0.5 + s * s * (3 - 2 * s);
-                oy = -Math.Sin(s * Math.PI) * lift;
+                oy = -Math.Sin(Math.Pow(s, 0.8) * Math.PI) * lift;      // up quickly, down softly
             }
             p[x] += ox * stride * a;
             p[y] += oy * a;
@@ -1206,9 +1206,15 @@ public sealed class Cat
             Foot(P.FrontNearX, P.FrontNearY, 0.5);
             Foot(P.FrontFarX, P.FrontFarY, 0.6);
             double w = Math.Sin(_gait * 2 * Math.PI);
-            p[P.HipY] += w * 4 * a;
-            p[P.ChestY] -= w * 4 * a;
-            p[P.HeadY] -= w * 2.5 * a;
+            // The back bends and straightens with every bound
+            double flex = Math.Cos(_gait * 2 * Math.PI);
+            p[P.HipX] += flex * 3.5 * a;
+            p[P.ChestX] -= flex * 2.5 * a;
+            p[P.HeadX] -= flex * 1.5 * a;
+            p[P.HipY] += (w * 4.5 - 1) * a;
+            p[P.ChestY] -= (w * 4.5 + 1) * a;
+            p[P.HeadY] -= (Math.Sin(_gait * 2 * Math.PI - 0.5) * 3 + 1) * a;
+            p[P.TailAngle] += Math.Sin(_gait * 2 * Math.PI - 1) * 9 * a;
         }
         else
         {
@@ -1217,9 +1223,14 @@ public sealed class Cat
             Foot(P.BackFarX, P.BackFarY, 0.5);
             Foot(P.FrontFarX, P.FrontFarY, 0.25);
             double w = Math.Sin(_gait * 4 * Math.PI);
-            p[P.HipY] += w * 1.1 * a;
-            p[P.ChestY] -= w * 1.1 * a;
-            p[P.HeadY] += Math.Cos(_gait * 4 * Math.PI) * 1.3 * a;
+            // Hips and shoulders sink onto the paw in turn; the head follows a little later
+            p[P.HipY] += w * 1.5 * a;
+            p[P.ChestY] -= w * 1.5 * a;
+            p[P.ChestX] += Math.Cos(_gait * 4 * Math.PI) * 0.7 * a;
+            p[P.HeadY] -= Math.Sin(_gait * 4 * Math.PI - 0.9) * 1.6 * a;
+            p[P.HeadX] += Math.Cos(_gait * 4 * Math.PI - 0.9) * 1.1 * a;
+            p[P.HeadTilt] += Math.Sin(_gait * 2 * Math.PI) * 1.8 * a;
+            p[P.TailAngle] += Math.Sin(_gait * 2 * Math.PI) * 4 * a;
         }
     }
 

@@ -39,12 +39,21 @@ public sealed class Brush
 {
     internal readonly Color4 Color;
 
+    Brush(Color4 c) => Color = c;
+    public Brush Faded(double alpha) => new(new Color4(Color.R, Color.G, Color.B, Color.A * (float)alpha));
+
     public Brush(string hex)
     {
         uint v = Convert.ToUInt32(hex.TrimStart('#'), 16);
         float C(int shift) => (v >> shift & 255) / 255f;
         Color = new Color4(C(16), C(8), C(0), hex.TrimStart('#').Length > 6 ? C(24) : 1);
     }
+}
+
+/// <summary>Colours of a gradient. Made once and kept: the graphics card remembers it.</summary>
+public sealed class Ramp(params (double At, Brush Colour, double Alpha)[] stops)
+{
+    internal readonly (double At, Brush Colour, double Alpha)[] Stops = stops;
 }
 
 public sealed record Pen(Brush Brush, double Width, bool Round = true);
@@ -55,7 +64,12 @@ public abstract class Geometry
     static readonly List<IDisposable> Frame = new();
     internal ID2D1Geometry Native = null!;
 
-    internal static T Keep<T>(T g) where T : IDisposable { Frame.Add(g); return g; }
+    static bool _lasting;
+
+    /// <summary>Makes a shape that never changes and is kept until the program ends.</summary>
+    public static T Lasting<T>(Func<T> make) { _lasting = true; try { return make(); } finally { _lasting = false; } }
+
+    internal static T Keep<T>(T g) where T : IDisposable { if (!_lasting) Frame.Add(g); return g; }
     internal static void EndFrame() { foreach (var g in Frame) g.Dispose(); Frame.Clear(); }
 
     public static Geometry Union(Geometry a, Geometry b)
@@ -173,7 +187,19 @@ public sealed class Canvas : IDisposable
 
     int _failures;
 
-    void DropTarget() { if (_target is null) return; _brush.Dispose(); if (_screen is null) _target.Dispose(); _screen?.Dispose(); _screen = null; _target = null; }
+    void DropTarget()
+    {
+        if (_target is null) return;
+        foreach (var b in _lines.Values) b.Dispose();
+        foreach (var b in _rounds.Values) b.Dispose();
+        _lines.Clear();
+        _rounds.Clear();
+        _brush.Dispose();
+        if (_screen is null) _target.Dispose();
+        _screen?.Dispose();
+        _screen = null;
+        _target = null;
+    }
 
     public void Dispose()
     {
@@ -229,6 +255,44 @@ public sealed class Canvas : IDisposable
     {
         if (fill is not null) _target!.FillGeometry(g.Native, Ink(fill), null!);
         if (pen is not null) _target!.DrawGeometry(g.Native, Ink(pen.Brush), (float)pen.Width, Style(pen));
+    }
+
+    readonly Dictionary<Ramp, ID2D1LinearGradientBrush> _lines = new();
+    readonly Dictionary<Ramp, ID2D1RadialGradientBrush> _rounds = new();
+
+    ID2D1GradientStopCollection StopsOf(Ramp ramp)
+    {
+        var stops = new GradientStop[ramp.Stops.Length];
+        for (int i = 0; i < stops.Length; i++)
+        {
+            var c = ramp.Stops[i].Colour.Color;
+            stops[i] = new GradientStop { Position = (float)ramp.Stops[i].At, Color = new Color4(c.R, c.G, c.B, c.A * (float)ramp.Stops[i].Alpha) };
+        }
+        return _target!.CreateGradientStopCollection(stops);
+    }
+
+    /// <summary>Fills the area with a gradient from one point to the other.</summary>
+    public void ShadeLine(Ramp ramp, Point from, Point to, Geometry area)
+    {
+        if (!_lines.TryGetValue(ramp, out var brush))
+        {
+            using var stops = StopsOf(ramp);
+            _lines[ramp] = brush = _target!.CreateLinearGradientBrush(new LinearGradientBrushProperties(), stops);
+        }
+        (brush.StartPoint, brush.EndPoint) = (from.V, to.V);
+        _target!.FillGeometry(area.Native, brush, null!);
+    }
+
+    /// <summary>Fills the area with a gradient outwards from the centre.</summary>
+    public void ShadeRound(Ramp ramp, Point centre, double rx, double ry, Geometry area)
+    {
+        if (!_rounds.TryGetValue(ramp, out var brush))
+        {
+            using var stops = StopsOf(ramp);
+            _rounds[ramp] = brush = _target!.CreateRadialGradientBrush(new RadialGradientBrushProperties(), stops);
+        }
+        (brush.Center, brush.RadiusX, brush.RadiusY) = (centre.V, (float)rx, (float)ry);
+        _target!.FillGeometry(area.Native, brush, null!);
     }
 
     public void DrawEllipse(Brush? fill, Pen? pen, Point c, double rx, double ry)

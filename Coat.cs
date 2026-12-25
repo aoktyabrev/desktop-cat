@@ -23,6 +23,8 @@ public sealed class Coat
     public Brush Iris { get; private init; } = null!;
     public Brush? Stripes { get; private init; }
     public Brush? Mask { get; private init; }
+    public Ramp? MaskRamp { get; private init; }
+    public Brush Brow { get; private init; } = null!;
     public Brush? PatchA { get; private init; }
     public Brush? PatchB { get; private init; }
 
@@ -38,7 +40,8 @@ public sealed class Coat
             Fur = B(fur), FurFar = B(furFar), Line = B(line), Fold = B(fold), Belly = B(light), Muzzle = B(muzzle ?? light),
             Paw = B(paw ?? light), PawFar = B(pawFar ?? lightFar), Tail = B(tail ?? fur), TailTip = B(tip ?? stripes ?? tail ?? fur),
             EarLeft = B(ears ?? fur), EarRight = B(earRight ?? ears ?? fur), Iris = B(iris),
-            Stripes = stripes is null ? null : B(stripes), Mask = mask is null ? null : B(mask),
+            Stripes = stripes is null ? null : B(stripes), Brow = B(light).Faded(0.6),
+            Mask = mask is null ? null : B(mask), MaskRamp = mask is null ? null : new Ramp((0, B(mask), 1), (0.6, B(mask), 0.95), (1, B(mask), 0)),
             PatchA = patchA is null ? null : B(patchA), PatchB = patchB is null ? null : B(patchB)
         };
 

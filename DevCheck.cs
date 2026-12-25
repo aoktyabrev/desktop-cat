@@ -18,7 +18,8 @@ static class DevCheck
         bool ok = DrawPoses(Path.Combine(dir, "poses.png"), log);
         DrawIconScenes(Path.Combine(dir, "icons.png"));
         DrawCoats(Path.Combine(dir, "coats.png"));
-        ok &= DrawWalk(Path.Combine(dir, "walk.png"), log);
+        ok &= DrawSteps(CatState.Walk, 5, Path.Combine(dir, "walk.png"), log);
+        ok &= DrawSteps(CatState.Run, 2, Path.Combine(dir, "run.png"), log);
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         Sounds.Generate(Path.Combine(dir, "sounds"));
         ok &= CheckLedges(log);
@@ -289,13 +290,14 @@ static class DevCheck
         return 0;
     }
 
-    /// <summary>Eight moments of a real walk; the paws have to move.</summary>
-    static bool DrawWalk(string file, StringBuilder log)
+    /// <summary>Eight moments of a real walk or run; the paws have to move and nothing may be cut off.</summary>
+    static bool DrawSteps(CatState gait, int apart, string file, StringBuilder log)
     {
         const int w = 260, h = 210;
         var cat = new Cat(3) { World = new Bounds(0, 4000, 0, 900), X = 2000, Y = 899 };
         double walked = 0, least = 1e9, most = -1e9;
-        for (int i = 0; i < 400000 && walked < 0.5; i++) { cat.Step(1 / 60.0, 100, 100); walked = cat.State == CatState.Walk ? walked + 1 / 60.0 : 0; }
+        for (int i = 0; i < 400000 && walked < 0.5; i++) { cat.Step(1 / 60.0, 100, 100); walked = cat.State == gait ? walked + 1 / 60.0 : 0; }
+        bool fits = true;
         Save(8 * w, h, file, dc =>
         {
             dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, 8 * w, h));
@@ -305,7 +307,7 @@ static class DevCheck
                 dc.PushScale(cat.Scale, cat.Scale);
                 CatPainter.Draw(dc, cat);
                 dc.Pop(); dc.Pop();
-                for (int i = 0; i < 5; i++)
+                for (int i = 0; i < apart; i++)
                 {
                     cat.Step(1 / 60.0, 100, 100);
                     double step = cat.Pose[P.FrontNearX] - cat.Pose[P.FrontFarX];
@@ -313,8 +315,9 @@ static class DevCheck
                 }
             }
         });
-        bool ok = most - least > 8;
-        log.AppendLine($"walk: paws swing {most - least:F0} units" + (ok ? "" : " WRONG"));
+        for (int i = 0; i < 30 && cat.State == gait; i++) { cat.Step(1 / 60.0, 100, 100); fits &= FitsWindow(cat); }
+        bool ok = most - least > 8 && fits;
+        log.AppendLine($"{gait}: fits the window: {fits}, paws swing {most - least:F0} units" + (ok ? "" : " WRONG"));
         return ok;
     }
 
