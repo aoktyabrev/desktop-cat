@@ -199,7 +199,7 @@ public sealed class Cat
     }
 
     /// <summary>Freezes the cat in a finished pose, for the icon and the pose sheet.</summary>
-    public void PoseForPicture(CatState s)
+    public void PoseForPicture(CatState s, int frames = 125)
     {
         X = Y = 0;
         World = new Bounds(-1e6, 1e6, -1e6, 0);
@@ -209,7 +209,7 @@ public sealed class Cat
         _dir = 1;
         VX = s switch { CatState.Run => 330, CatState.Walk => 62, CatState.Stalk => 95, CatState.Air => 300, _ => 0 };
         _cx = 1e5; _cy = -5e4;
-        for (int i = 0; i < 125; i++)
+        for (int i = 0; i < frames; i++)
         {
             Time += 1 / 60.0;
             _t += 1 / 60.0;

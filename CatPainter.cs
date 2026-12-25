@@ -1,55 +1,62 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
-using System.Windows;
-using System.Windows.Media;
 
 namespace DesktopCat;
 
 /// <summary>Draws the cat with vector shapes in model units; the origin is on the ground.</summary>
 public static class CatPainter
 {
-    static Brush B(string hex)
-    {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        b.Freeze();
-        return b;
-    }
-
-    static Pen Stroke(Brush b, double w)
-    {
-        var p = new Pen(b, w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-        p.Freeze();
-        return p;
-    }
+    static Brush B(string hex) => new(hex);
+    static Pen Stroke(Brush b, double w) => new(b, w);
 
     static readonly Brush White = B("#FFF6E8"), Pink = B("#F08D8D"), InnerEar = B("#F7B7A3"), Black = B("#2A1A10"),
         Glint = B("#FFFFFF"), Heart = B("#F2557A"), Zed = B("#6F8FD8"), Spark = B("#FFD84D"), Ink = B("#4A2A14"), BubbleFill = B("#F8FFFFFF");
 
     public static Coat Coat { get; set; } = Coat.All[0];
 
-    static readonly Typeface Font = new(new FontFamily("Segoe UI"), FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
     const double Outline = 1.5;
 
-    public static void Draw(DrawingContext dc, Cat cat, double pixelsPerDip)
+    public static void Draw(Canvas dc, Cat cat)
     {
         var p = cat.Pose;
         double f = Math.Abs(cat.Facing) < 0.15 ? 0.15 * (cat.Facing < 0 ? -1 : 1) : cat.Facing;
 
         if (cat.State == CatState.Box) ToyPainter.DrawBoxBack(dc);
-        dc.PushTransform(new RotateTransform(cat.DragAngle, 0, -76));
-        dc.PushTransform(new ScaleTransform(f, 1));
-        dc.PushTransform(new RotateTransform(p[P.Rot], 0, -35));
+        dc.PushRotate(cat.DragAngle, 0, -76);
+        dc.PushScale(f, 1);
+        dc.PushRotate(p[P.Rot], 0, -35);
         DrawCat(dc, cat, p);
         dc.Pop();
         dc.Pop();
         dc.Pop();
 
         if (cat.State == CatState.Box) ToyPainter.DrawBoxFront(dc);
-        foreach (var q in cat.Particles) DrawParticle(dc, q, pixelsPerDip);
+        foreach (var q in cat.Particles) DrawParticle(dc, q);
     }
 
-    static void DrawCat(DrawingContext dc, Cat cat, Pose p)
+    /// <summary>Is this point, in model units from the cat's place, on the cat (or on its box)?</summary>
+    public static bool Touches(Cat cat, Point q)
+    {
+        if (cat.State == CatState.Box && Math.Abs(q.X) < 52 && q.Y is > -42 and < 0) return true;
+        if (Math.Abs(q.X) > 160 || Math.Abs(q.Y) > 210) return false;
+        var p = cat.Pose;
+        q = new Point(q.X * (cat.Facing < 0 ? -1 : 1), q.Y);
+        Point hip = new(p[P.HipX], p[P.HipY]), chest = new(p[P.ChestX], p[P.ChestY]), head = new(p[P.HeadX], p[P.HeadY]);
+        bool Near(Point a, Point b, double r)
+        {
+            Vector d = b - a, w = q - a;
+            double t = Math.Clamp((w.X * d.X + w.Y * d.Y) / Math.Max(d.X * d.X + d.Y * d.Y, 0.01), 0, 1);
+            return (q - (a + d * t)).Length < r;
+        }
+        if (Near(hip, chest, (p[P.HipR] + p[P.ChestR]) / 2 + 2) || Near(head, head + new Vector(0, -9), 20)) return true;
+        foreach (var (x, y, from) in new[] { (P.FrontNearX, P.FrontNearY, chest), (P.FrontFarX, P.FrontFarY, chest), (P.BackNearX, P.BackNearY, hip), (P.BackFarX, P.BackFarY, hip) })
+            if (Near(from, new Point(p[x], p[y] - 4.5), 7)) return true;
+        var tail = TailPoints(cat, p, hip, p[P.HipR], 12);
+        for (int i = 0; i < 12; i++) if (Near(tail[i], tail[i + 1], 6)) return true;
+        return false;
+    }
+
+    static void DrawCat(Canvas dc, Cat cat, Pose p)
     {
         Point hip = new(p[P.HipX], p[P.HipY]), chest = new(p[P.ChestX], p[P.ChestY]);
         double hr = p[P.HipR], cr = p[P.ChestR];
@@ -111,16 +118,15 @@ public static class CatPainter
         var g = new StreamGeometry();
         using (var c = g.Open())
         {
-            c.BeginFigure(hip + up * hr, true, true);
-            c.QuadraticBezierTo(mid + up * (r - 1.5), chest + up * cr, true, true);
-            c.LineTo(chest - up * cr, true, true);
-            c.QuadraticBezierTo(mid - up * (r - 2.5), hip - up * hr, true, true);
+            c.BeginFigure(hip + up * hr, true);
+            c.QuadraticBezierTo(mid + up * (r - 1.5), chest + up * cr);
+            c.LineTo(chest - up * cr);
+            c.QuadraticBezierTo(mid - up * (r - 2.5), hip - up * hr);
         }
-        var ends = Geometry.Combine(new EllipseGeometry(hip, hr, hr), new EllipseGeometry(chest, cr, cr), GeometryCombineMode.Union, null);
-        return Geometry.Combine(ends, g, GeometryCombineMode.Union, null);
+        return Geometry.Union(Geometry.Union(new EllipseGeometry(hip, hr, hr), new EllipseGeometry(chest, cr, cr)), g);
     }
 
-    static void DrawBodyMarks(DrawingContext dc, Point hip, double hr, Point chest, double cr, bool onBack)
+    static void DrawBodyMarks(Canvas dc, Point hip, double hr, Point chest, double cr, bool onBack)
     {
         Vector u = chest - hip;
         u /= Math.Max(u.Length, 0.01);
@@ -146,7 +152,7 @@ public static class CatPainter
         }
     }
 
-    static void DrawThigh(DrawingContext dc, Point c, double r)
+    static void DrawThigh(Canvas dc, Point c, double r)
     {
         // Front edge of the haunch
         Point a = c + new Vector(r * 0.35, -r * 0.62), b = c + new Vector(r * 0.55, r * 0.5);
@@ -165,15 +171,29 @@ public static class CatPainter
         return (a, a + d / 2 + n * off * bend, b);
     }
 
-    static void DrawLeg(DrawingContext dc, (Point a, Point k, Point b) leg, double width, Brush fur, Brush paw, double grow)
+    static void DrawLeg(Canvas dc, (Point a, Point k, Point b) leg, double width, Brush fur, Brush paw, double grow)
     {
         dc.DrawGeometry(null, Stroke(fur, width + grow), Curve(leg.a, leg.k, leg.b));
         dc.DrawEllipse(paw, null, leg.b + new Vector(2, 0.3), 6.8 + grow / 2, 4.6 + grow / 2);
     }
 
-    static void DrawTail(DrawingContext dc, Cat cat, Pose p, Point hip, double hr)
+    static void DrawTail(Canvas dc, Cat cat, Pose p, Point hip, double hr)
     {
         const int n = 12;
+        var pts = TailPoints(cat, p, hip, hr, n);
+        var g = Smooth(pts, 0, n);
+        dc.DrawGeometry(null, Stroke(Coat.Line, 8.5 + Outline * 2), g);
+        dc.DrawGeometry(null, Stroke(Coat.Tail, 8.5), g);
+        if (Coat.Stripes is not null)
+        {
+            var ring = new Pen(Coat.Stripes, 8.5, Round: false);
+            for (int i = 3; i < n - 2; i += 3) dc.DrawGeometry(null, ring, Smooth(pts, i, i + 1));
+        }
+        dc.DrawGeometry(null, Stroke(Coat.TailTip, 8.5), Smooth(pts, n - 1, n));
+    }
+
+    static List<Point> TailPoints(Cat cat, Pose p, Point hip, double hr, int n)
+    {
         var pts = new List<Point>(n + 1);
         Point c = hip + new Vector(-hr * 0.75, -hr * 0.2);
         double angle = p[P.TailAngle];
@@ -184,27 +204,18 @@ public static class CatPainter
             double s = (i + 1.0) / n;
             double a = (angle + Math.Sin(cat.Time * 2.3 - i * 0.42) * p[P.TailSway] * s * 2) * Math.PI / 180;
             c += new Vector(Math.Cos(a), -Math.Sin(a)) * 5.4;
-            if (c.Y > limit) c.Y = limit;
+            if (c.Y > limit) c = c with { Y = limit };
             pts.Add(c);
             angle = Math.Min(angle + p[P.TailCurl], 362);   // never curls into a knot
         }
-        var g = Smooth(pts, 0, n);
-        dc.DrawGeometry(null, Stroke(Coat.Line, 8.5 + Outline * 2), g);
-        dc.DrawGeometry(null, Stroke(Coat.Tail, 8.5), g);
-        if (Coat.Stripes is not null)
-        {
-            var ring = new Pen(Coat.Stripes, 8.5);
-            ring.Freeze();
-            for (int i = 3; i < n - 2; i += 3) dc.DrawGeometry(null, ring, Smooth(pts, i, i + 1));
-        }
-        dc.DrawGeometry(null, Stroke(Coat.TailTip, 8.5), Smooth(pts, n - 1, n));
+        return pts;
     }
 
-    static void DrawHead(DrawingContext dc, Cat cat, Pose p, Point pos)
+    static void DrawHead(Canvas dc, Cat cat, Pose p, Point pos)
     {
         double lx = cat.LookX, ly = cat.LookY, ear = p[P.Ear];
-        dc.PushTransform(new TranslateTransform(pos.X, pos.Y));
-        dc.PushTransform(new RotateTransform(p[P.HeadTilt]));
+        dc.PushTranslate(pos.X, pos.Y);
+        dc.PushRotate(p[P.HeadTilt]);
 
         double twitch = Math.Sin(cat.Time * 0.9) > 0.985 ? Math.Sin(cat.Time * 40) * 2 : 0;
         for (int side = -1; side <= 1; side += 2)
@@ -267,7 +278,7 @@ public static class CatPainter
         dc.Pop();
     }
 
-    static void DrawEye(DrawingContext dc, Cat cat, Pose p, int side, double lx, double ly)
+    static void DrawEye(Canvas dc, Cat cat, Pose p, int side, double lx, double ly)
     {
         double open = p[P.Eye], wide = 1 - Math.Max(0, side * lx) * 0.035;
         Point c = new(side * 7.6 + lx * 0.9, -1.5 + ly * 0.8);
@@ -287,7 +298,7 @@ public static class CatPainter
         dc.Pop();
     }
 
-    static void DrawParticle(DrawingContext dc, Particle q, double ppd)
+    static void DrawParticle(Canvas dc, Particle q)
     {
         double left = 1 - q.Age / q.Life;
         dc.PushOpacity(Math.Clamp(Math.Min(q.Age * 6, left * 2.5), 0, 1));
@@ -299,19 +310,26 @@ public static class CatPainter
                 var g = new StreamGeometry();
                 using (var c = g.Open())
                 {
-                    c.BeginFigure(new Point(q.X, q.Y + s), true, true);
-                    c.BezierTo(new Point(q.X - s * 2, q.Y - s * 0.4), new Point(q.X - s * 0.8, q.Y - s * 1.6), new Point(q.X, q.Y - s * 0.5), true, true);
-                    c.BezierTo(new Point(q.X + s * 0.8, q.Y - s * 1.6), new Point(q.X + s * 2, q.Y - s * 0.4), new Point(q.X, q.Y + s), true, true);
+                    c.BeginFigure(new Point(q.X, q.Y + s), true);
+                    c.BezierTo(new Point(q.X - s * 2, q.Y - s * 0.4), new Point(q.X - s * 0.8, q.Y - s * 1.6), new Point(q.X, q.Y - s * 0.5));
+                    c.BezierTo(new Point(q.X + s * 0.8, q.Y - s * 1.6), new Point(q.X + s * 2, q.Y - s * 0.4), new Point(q.X, q.Y + s));
                 }
                 dc.DrawGeometry(Heart, Stroke(White, 1), g);
                 break;
             }
             case ParticleKind.Zed:
             {
-                var t = Text("Z", (9 + q.Age * 4) * q.Size, Zed, ppd);
-                Point o = new(q.X + Math.Sin(q.Age * 3) * 3, q.Y - t.Height / 2);
-                dc.DrawGeometry(null, Stroke(White, 2.2), t.BuildGeometry(o));
-                dc.DrawText(t, o);
+                double h = (9 + q.Age * 4) * q.Size * 0.36, w = h * 0.8, x = q.X + Math.Sin(q.Age * 3) * 3 + w;
+                var z = new StreamGeometry();
+                using (var c = z.Open())
+                {
+                    c.BeginFigure(new Point(x - w, q.Y - h), false);
+                    c.LineTo(new Point(x + w, q.Y - h));
+                    c.LineTo(new Point(x - w, q.Y + h));
+                    c.LineTo(new Point(x + w, q.Y + h));
+                }
+                dc.DrawGeometry(null, Stroke(White, h * 0.45 + 2.2), z);
+                dc.DrawGeometry(null, Stroke(Zed, h * 0.45), z);
                 break;
             }
             case ParticleKind.Claw:
@@ -327,27 +345,19 @@ public static class CatPainter
                 break;
             }
             case ParticleKind.Text:
-            {
-                var t = Text(q.Text, 11, Black, ppd);
-                var box = new Rect(q.X - t.Width / 2 - 6, q.Y - t.Height / 2 - 2, t.Width + 12, t.Height + 4);
-                dc.DrawRoundedRectangle(BubbleFill, Stroke(Ink, 1.2), box, 8, 8);
-                dc.DrawText(t, new Point(q.X - t.Width / 2, q.Y - t.Height / 2));
+                dc.DrawText(q.Text, Black, new Point(q.X, q.Y), BubbleFill, Stroke(Ink, 1.2));
                 break;
-            }
         }
         dc.Pop();
     }
-
-    static FormattedText Text(string s, double size, Brush b, double ppd) =>
-        new(s, CultureInfo.CurrentUICulture, FlowDirection.LeftToRight, Font, size, b, ppd);
 
     static StreamGeometry Triangle(Point a, Point b, Point c)
     {
         var g = new StreamGeometry();
         using var x = g.Open();
-        x.BeginFigure(a, true, true);
-        x.LineTo(b, true, true);
-        x.LineTo(c, true, true);
+        x.BeginFigure(a, true);
+        x.LineTo(b);
+        x.LineTo(c);
         return g;
     }
 
@@ -355,8 +365,8 @@ public static class CatPainter
     {
         var g = new StreamGeometry();
         using var x = g.Open();
-        x.BeginFigure(a, false, false);
-        x.LineTo(b, true, true);
+        x.BeginFigure(a, false);
+        x.LineTo(b);
         return g;
     }
 
@@ -364,8 +374,8 @@ public static class CatPainter
     {
         var g = new StreamGeometry();
         using var x = g.Open();
-        x.BeginFigure(a, false, false);
-        x.QuadraticBezierTo(control, b, true, true);
+        x.BeginFigure(a, false);
+        x.QuadraticBezierTo(control, b);
         return g;
     }
 
@@ -374,11 +384,11 @@ public static class CatPainter
     {
         var g = new StreamGeometry();
         using var x = g.Open();
-        x.BeginFigure(pts[from], false, false);
+        x.BeginFigure(pts[from], false);
         for (int i = from; i < to; i++)
         {
             Point p0 = pts[Math.Max(i - 1, 0)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[Math.Min(i + 2, pts.Count - 1)];
-            x.BezierTo(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2, true, true);
+            x.BezierTo(p1 + (p2 - p0) / 6, p2 - (p3 - p1) / 6, p2);
         }
         return g;
     }

@@ -1,13 +1,9 @@
 using System;
 using System.Collections.Generic;
-using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Threading.Tasks;
-using System.Windows;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 
 namespace DesktopCat;
 
@@ -22,6 +18,7 @@ static class DevCheck
         bool ok = DrawPoses(Path.Combine(dir, "poses.png"), log);
         DrawIconScenes(Path.Combine(dir, "icons.png"));
         DrawCoats(Path.Combine(dir, "coats.png"));
+        ok &= DrawWalk(Path.Combine(dir, "walk.png"), log);
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         Sounds.Generate(Path.Combine(dir, "sounds"));
         ok &= CheckLedges(log);
@@ -49,30 +46,26 @@ static class DevCheck
         const int cols = 4, w = 330, h = 270;
         var states = Enum.GetValues<CatState>();
         int rows = (states.Length + cols - 1) / cols;
-        var v = new DrawingVisual();
-        using (var dc = v.RenderOpen())
+        Save(cols * w, rows * h, file, dc =>
         {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(120, 160, 180)), null, new Rect(0, 0, cols * w, rows * h));
+            dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, cols * w, rows * h));
             for (int i = 0; i < states.Length; i++)
             {
                 double x = i % cols * w, y = i / cols * h;
                 var cat = new Cat(7);
                 cat.PoseForPicture(states[i]);
                 // Everything must fit into the cat's window
-                var alone = new DrawingVisual();
-                using (var one = alone.RenderOpen()) CatPainter.Draw(one, cat, 1);
-                if (!new Rect(-160, -205, 320, 262).Contains(alone.ContentBounds)) { fits = false; log.AppendLine($"{states[i]} is cut off: {alone.ContentBounds}"); }
-                dc.DrawLine(new Pen(Brushes.SlateGray, 1), new Point(x, y + 235), new Point(x + w, y + 235));
-                dc.DrawText(new FormattedText(states[i].ToString(), CultureInfo.InvariantCulture, FlowDirection.LeftToRight,
-                    new Typeface("Segoe UI"), 16, Brushes.White, 1), new Point(x + 8, y + 6));
-                dc.PushTransform(new TranslateTransform(x + w / 2.0, y + 235));
-                dc.PushTransform(new ScaleTransform(2, 2));
-                CatPainter.Draw(dc, cat, 1);
+                if (MouseArea(cat) is double off and > 0.04) { fits = false; log.AppendLine($"{states[i]}: the mouse area differs from the picture by {off:P0}"); }
+                if (!FitsWindow(cat)) { fits = false; log.AppendLine($"{states[i]} is cut off"); }
+                dc.DrawLine(new Pen(new Brush("#708090"), 1), new Point(x, y + 235), new Point(x + w, y + 235));
+                dc.DrawText(states[i].ToString(), new Brush("#FFFFFF"), new Point(x + 40, y + 14));
+                dc.PushTranslate(x + w / 2.0, y + 235);
+                dc.PushScale(2, 2);
+                CatPainter.Draw(dc, cat);
                 dc.Pop();
                 dc.Pop();
             }
-        }
-        Save(v, cols * w, rows * h, file);
+        });
         return fits;
     }
 
@@ -179,10 +172,9 @@ static class DevCheck
     static void DrawIconScenes(string file)
     {
         const int cols = 4, rows = 2, w = 330, h = 330;
-        var v = new DrawingVisual();
-        using (var dc = v.RenderOpen())
+        Save(cols * w, rows * h, file, dc =>
         {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(40, 44, 52)), null, new Rect(0, 0, cols * w, rows * h));
+            dc.DrawRectangle(new Brush("#282C34"), null, new Rect(0, 0, cols * w, rows * h));
             for (int n = 0; n < cols * rows; n++)
             {
                 var wanted = n < cols ? CatState.Paw : CatState.Air;
@@ -194,26 +186,25 @@ static class DevCheck
                 cat.IconHit += (_, _) => hit = cat.State == wanted;
                 for (int i = 0; i < 400000 && !hit; i++) cat.Step(1 / 60.0, 100, 100);
                 double ox = n % cols * w + w / 2.0 - cat.X, oy = n / cols * h + 230 - cat.Y;
-                dc.PushClip(new RectangleGeometry(new Rect(n % cols * w, n / cols * h, w - 4, h - 4)));
-                foreach (var i in icons) dc.DrawRoundedRectangle(Brushes.SteelBlue, null, new Rect(i.Left + ox, i.Top + oy, 32, 32), 5, 5);
-                dc.DrawLine(new Pen(Brushes.Gray, 1), new Point(0, 900 + oy), new Point(cols * w, 900 + oy));
-                dc.PushTransform(new TranslateTransform(cat.X + ox, cat.Y + oy));
-                dc.PushTransform(new ScaleTransform(cat.Scale, cat.Scale));
-                CatPainter.Draw(dc, cat, 1);
+                dc.PushClip(Box(n % cols * w, n / cols * h, w - 4, h - 4));
+                foreach (var i in icons) dc.DrawRoundedRectangle(new Brush("#4682B4"), null, new Rect(i.Left + ox, i.Top + oy, 32, 32), 5, 5);
+                dc.DrawLine(new Pen(new Brush("#808080"), 1), new Point(0, 900 + oy), new Point(cols * w, 900 + oy));
+                dc.PushTranslate(cat.X + ox, cat.Y + oy);
+                dc.PushScale(cat.Scale, cat.Scale);
+                CatPainter.Draw(dc, cat);
                 dc.Pop(); dc.Pop(); dc.Pop();
             }
-        }
-        Save(v, cols * w, rows * h, file);
+        });
+
     }
 
     /// <summary>Kick and meal at the right moment, from a real run of the behaviour.</summary>
     static void DrawToyScenes(string file)
     {
         const int w = 330, h = 230;
-        var v = new DrawingVisual();
-        using (var dc = v.RenderOpen())
+        Save(4 * w, h, file, dc =>
         {
-            dc.DrawRectangle(new SolidColorBrush(Color.FromRgb(70, 84, 96)), null, new Rect(0, 0, 4 * w, h));
+            dc.DrawRectangle(new Brush("#465460"), null, new Rect(0, 0, 4 * w, h));
             for (int n = 0; n < 4; n++)
             {
                 var world = new Bounds(0, 1400, 0, 900);
@@ -230,16 +221,16 @@ static class DevCheck
                     cat.Step(1 / 60.0, 100, 100);
                     inState = cat.State == wanted ? inState + 1 / 60.0 : 0;
                 }
-                dc.PushClip(new RectangleGeometry(new Rect(n * w, 0, w - 4, h)));
-                dc.PushTransform(new TranslateTransform(n * w + w / 2.0 - cat.X, 200 - cat.Y));
-                dc.DrawLine(new Pen(Brushes.Gray, 1), new Point(0, 900), new Point(1400, 900));
-                void At(double x, double y, Action paint) { dc.PushTransform(new TranslateTransform(x, y)); dc.PushTransform(new ScaleTransform(1.3, 1.3)); paint(); dc.Pop(); dc.Pop(); }
+                dc.PushClip(Box(n * w, 0, w - 4, h));
+                dc.PushTranslate(n * w + w / 2.0 - cat.X, 200 - cat.Y);
+                dc.DrawLine(new Pen(new Brush("#808080"), 1), new Point(0, 900), new Point(1400, 900));
+                void At(double x, double y, Action paint) { dc.PushTranslate(x, y); dc.PushScale(1.3, 1.3); paint(); dc.Pop(); dc.Pop(); }
                 if (n > 1) At(bowl.X, bowl.Y, () => ToyPainter.DrawBowl(dc, bowl.Food)); else At(ball.X, ball.Y, () => ToyPainter.DrawBall(dc, ball.Angle));
-                At(cat.X, cat.Y, () => CatPainter.Draw(dc, cat, 1));
+                At(cat.X, cat.Y, () => CatPainter.Draw(dc, cat));
                 dc.Pop(); dc.Pop();
             }
-        }
-        Save(v, 4 * w, h, file);
+        });
+
     }
 
     /// <summary>--bench FILE: average cost of the parts of one frame.</summary>
@@ -255,75 +246,99 @@ static class DevCheck
         }
         var cat = new Cat(1);
         cat.PoseForPicture(CatState.Walk);
-        var bmp = new RenderTargetBitmap(416, 312, 96, 96, PixelFormats.Pbgra32);
-        var v = new DrawingVisual();
-        void Record() { using var dc = v.RenderOpen(); dc.PushTransform(new TranslateTransform(208, 266)); dc.PushTransform(new ScaleTransform(1.3, 1.3)); CatPainter.Draw(dc, cat, 1); }
-        Measure("describe the picture", 3000, Record);
-        Measure("software raster", 500, () => { bmp.Clear(); bmp.Render(v); });
+        using var canvas = new Canvas(417, 342);
+        Measure("draw the cat in memory", 500, () => canvas.Paint(dc => { dc.PushTranslate(208, 266); dc.PushScale(1.3, 1.3); CatPainter.Draw(dc, cat); dc.Pop(); dc.Pop(); }));
+        Measure("cursor over the cat", 20000, () => CatPainter.Touches(cat, new Point(100, -190)));
         Measure("scan windows", 300, () => Native.AppWindows());
         Measure("behaviour step", 20000, () => cat.Step(1 / 60.0, 100, 100));
         File.WriteAllText(report, log.ToString());
         return 0;
     }
 
-    /// <summary>--bench-window hw|sw|hw-wpf|sw-wpf FILE: CPU use of a real transparent window,
-    /// paced by FrameClock or by WPF itself.</summary>
+    /// <summary>--bench-window walk|sit|sleep FILE: CPU use and memory of a real transparent window
+    /// with the same picture, movement and frame rate as in life.</summary>
     public static int BenchWindow(string mode, string report)
     {
-        if (mode.StartsWith("sw")) RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
-        var app = new Application();
-        var cat = new Cat(1) { World = new Bounds(0, 1920, 0, 1000), X = 500, Y = 1000 };
-        var ball = new Ball { World = cat.World, X = 400, Y = 300 };
-        var w = new ToyWindow(ball, "bench", new Size(320, 240), new Point(160, 205), dc => CatPainter.Draw(dc, cat, 1), () => { }) { WindowStartupLocation = WindowStartupLocation.Manual };
+        var cat = new Cat(1);
+        var state = mode == "walk" ? CatState.Walk : mode == "sit" ? CatState.Sit : CatState.Sleep;
+        cat.PoseForPicture(state);
+        var ball = new Ball { World = new Bounds(0, 1920, 0, 1000), X = 400, Y = 700 };
+        using var w = new ToyWindow(ball, "bench", new Size(320, 262), new Point(160, 205), dc => CatPainter.Draw(dc, cat), () => { });
         w.Place(1.3, 0);
-        w.Show();
-        int frames = 0;
+        w.Visible = true;
+        int frames = 0, from = -1;
         var me = System.Diagnostics.Process.GetCurrentProcess();
         double cpu = 0;
-        int from = -1;
         var clock = System.Diagnostics.Stopwatch.StartNew();
-        void Frame()
+        FrameClock? pace = null;
+        pace = new FrameClock(() =>
         {
-            cat.Step(1 / 60.0, 100, 100);
-            ball.X = 400 + frames % 300;
-            ball.Y = 700;
+            pace!.Interval = mode == "walk" ? 16 : mode == "sit" ? 33 : 66;
+            if (mode == "walk") { ball.X = 400 + frames % 300; cat.PoseForPicture(state, 1); }
             w.Place(1.3, ++frames);
             double ms = clock.Elapsed.TotalMilliseconds;
-            if (from < 0 && ms > 1500) { me.Refresh(); cpu = me.TotalProcessorTime.TotalMilliseconds; from = frames; clock.Restart(); }
-            else if (from >= 0 && ms > 5000)
+            if (from < 0 && ms > 4000) { me.Refresh(); cpu = me.TotalProcessorTime.TotalMilliseconds; from = frames; clock.Restart(); }
+            else if (from >= 0 && ms > 10000)
             {
                 me.Refresh();
-                File.WriteAllText(report, $"{mode}: {(me.TotalProcessorTime.TotalMilliseconds - cpu) / ms * 100:F1} % of a core, {(frames - from) / ms * 1000:F0} fps\n");
+                File.WriteAllText(report, $"{mode}: {(me.TotalProcessorTime.TotalMilliseconds - cpu) / ms * 100:F1} % of a core, {(frames - from) / ms * 1000:F0} fps, working set {me.WorkingSet64 >> 20} MB, private {me.PrivateMemorySize64 >> 20} MB\n");
                 Environment.Exit(0);
             }
-        }
-        if (mode.EndsWith("-wpf")) CompositionTarget.Rendering += (_, _) => Frame(); else _ = new FrameClock(Frame);
-        app.Run();
+        });
+        System.Windows.Forms.Application.Run();
         return 0;
+    }
+
+    /// <summary>Eight moments of a real walk; the paws have to move.</summary>
+    static bool DrawWalk(string file, StringBuilder log)
+    {
+        const int w = 260, h = 210;
+        var cat = new Cat(3) { World = new Bounds(0, 4000, 0, 900), X = 2000, Y = 899 };
+        double walked = 0, least = 1e9, most = -1e9;
+        for (int i = 0; i < 400000 && walked < 0.5; i++) { cat.Step(1 / 60.0, 100, 100); walked = cat.State == CatState.Walk ? walked + 1 / 60.0 : 0; }
+        Save(8 * w, h, file, dc =>
+        {
+            dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, 8 * w, h));
+            for (int n = 0; n < 8; n++)
+            {
+                dc.PushTranslate(n * w + w / 2.0, 190);
+                dc.PushScale(cat.Scale, cat.Scale);
+                CatPainter.Draw(dc, cat);
+                dc.Pop(); dc.Pop();
+                for (int i = 0; i < 5; i++)
+                {
+                    cat.Step(1 / 60.0, 100, 100);
+                    double step = cat.Pose[P.FrontNearX] - cat.Pose[P.FrontFarX];
+                    (least, most) = (Math.Min(least, step), Math.Max(most, step));
+                }
+            }
+        });
+        bool ok = most - least > 8;
+        log.AppendLine($"walk: paws swing {most - least:F0} units" + (ok ? "" : " WRONG"));
+        return ok;
     }
 
     static void DrawCoats(string file)
     {
         const int w = 190, h = 190;
         var states = new[] { CatState.Sit, CatState.Walk, CatState.Sleep, CatState.Petted };
-        var v = new DrawingVisual();
-        using (var dc = v.RenderOpen())
+        Save(Coat.All.Count * w, states.Length * h, file, dc =>
         {
             for (int c = 0; c < Coat.All.Count; c++)
                 for (int r = 0; r < states.Length; r++)
                 {
-                    dc.DrawRectangle(new SolidColorBrush(r % 2 == 0 ? Color.FromRgb(16, 16, 18) : Color.FromRgb(200, 212, 222)), null, new Rect(c * w, r * h, w, h));
+                    dc.DrawRectangle(new Brush(r % 2 == 0 ? "#101012" : "#C8D4DE"), null, new Rect(c * w, r * h, w, h));
                     CatPainter.Coat = Coat.All[c];
                     var cat = new Cat(7);
                     cat.PoseForPicture(states[r]);
-                    dc.PushTransform(new TranslateTransform(c * w + w / 2.0 + 8, r * h + 165));
-                    dc.PushTransform(new ScaleTransform(1.3, 1.3));
-                    CatPainter.Draw(dc, cat, 1);
+                    dc.PushTranslate(c * w + w / 2.0 + 8, r * h + 165);
+                    dc.PushScale(1.3, 1.3);
+                    CatPainter.Draw(dc, cat);
                     dc.Pop(); dc.Pop();
                 }
-        }
+        });
         CatPainter.Coat = Coat.All[0];
-        Save(v, Coat.All.Count * w, states.Length * h, file);
+
     }
 
     /// <summary>--check-menu FILE: clicks every setting, checks that it applies and survives a reload,
@@ -337,15 +352,19 @@ static class DevCheck
         void Expect(string what, bool good) { ok &= good; log.AppendLine($"{(good ? "ok   " : "WRONG")} {what}"); }
 
         File.Delete(file);
-        var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
-        app.DispatcherUnhandledException += (_, e) => { Expect(e.Exception.ToString(), false); e.Handled = true; app.Shutdown(); };
-        app.Startup += async (_, _) =>
+        async void Test()
+        {
+            try { await Steps(); }
+            catch (Exception e) { Expect(e.ToString(), false); }
+            System.Windows.Forms.Application.ExitThread();
+        }
+        async Task Steps()
         {
             var settings = Settings.Load(file);
             var cat = new Cat(1);
             using var icons = new DesktopIcons();
-            var sounds = new Sounds { Volume = 0 };
-            var window = new CatWindow(cat) { Icons = icons, Sounds = sounds };
+            using var sounds = new Sounds { Volume = 0 };
+            using var window = new CatWindow(cat) { Icons = icons, Sounds = sounds };
             var auto = new Autostart(key);
             int recoloured = 0;
             bool exited = false;
@@ -390,23 +409,16 @@ static class DevCheck
             File.WriteAllText(file, "{broken");
             Expect("broken settings fall back to defaults", Settings.Load(file).Size == 1.3);
 
-            string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "DesktopCat", "sounds-v1");
             foreach (string name in new[] { "meow", "ask", "chirp", "purr" })
             {
-                var done = new TaskCompletionSource<bool>();
-                var p = new MediaPlayer { Volume = 0 };
-                p.MediaOpened += (_, _) => done.TrySetResult(true);
-                p.MediaFailed += (_, _) => done.TrySetResult(false);
-                p.Open(new Uri(Path.Combine(dir, name + ".wav")));
-                p.Play();
-                bool opened = await Task.WhenAny(done.Task, Task.Delay(5000)) == done.Task && done.Task.Result;
+                sounds.Test(name);
                 await Task.Delay(300);
-                Expect($"sound {name}: {(p.NaturalDuration.HasTimeSpan ? p.NaturalDuration.TimeSpan.TotalSeconds : 0):F2} s, plays", opened && p.Position > TimeSpan.Zero);
-                p.Close();
+                Expect($"sound {name} plays: {sounds.Seconds(name):F2} s", sounds.Seconds(name) > 0.1);
             }
-            app.Shutdown();
-        };
-        app.Run();
+        }
+        System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Forms.WindowsFormsSynchronizationContext());
+        System.Threading.SynchronizationContext.Current!.Post(_ => Test(), null);
+        System.Windows.Forms.Application.Run();
         Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(@"Software\DesktopCat", false);
         File.Delete(file);
         log.AppendLine(ok ? "OK" : "FAILED");
@@ -414,14 +426,58 @@ static class DevCheck
         return ok ? 0 : 1;
     }
 
-    static void Save(DrawingVisual v, int w, int h, string file)
+    static void Save(int w, int h, string file, Action<Canvas> paint)
     {
-        var bmp = new RenderTargetBitmap(w, h, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(v);
-        var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(bmp));
-        using var f = File.Create(file);
-        enc.Save(f);
+        using var canvas = new Canvas(w, h);
+        canvas.Paint(paint);
+        canvas.SavePng(file);
+    }
+
+    static Geometry Box(double x, double y, double w, double h)
+    {
+        var g = new StreamGeometry();
+        using var c = g.Open();
+        c.BeginFigure(new Point(x, y), true);
+        c.LineTo(new Point(x + w, y));
+        c.LineTo(new Point(x + w, y + h));
+        c.LineTo(new Point(x, y + h));
+        return g;
+    }
+
+    /// <summary>Share of the picture where the cursor would wrongly pass through or wrongly touch the cat.</summary>
+    static double MouseArea(Cat cat)
+    {
+        using var canvas = new Canvas(320, 262);
+        cat.Particles.Clear();
+        canvas.Paint(dc => { dc.PushTranslate(160, 205); CatPainter.Draw(dc, cat); dc.Pop(); });
+        int painted = 0, wrong = 0;
+        for (int y = 0; y < 262; y += 2)
+            for (int x = 0; x < 320; x += 2)
+            {
+                bool paint = canvas.AlphaAt(x, y) > 200;
+                if (paint) painted++;
+                bool edge = false;               // a few units at the outline do not matter
+                for (int a = 0; a < 8 && !edge; a++)
+                {
+                    int nx = Math.Clamp(x + (int)(5 * Math.Cos(a * Math.PI / 4)), 0, 319), ny = Math.Clamp(y + (int)(5 * Math.Sin(a * Math.PI / 4)), 0, 261);
+                    edge = canvas.AlphaAt(nx, ny) > 200 != paint;
+                }
+                if (!edge && paint != CatPainter.Touches(cat, new Point(x - 160, y - 205))) wrong++;
+            }
+        return (double)wrong / painted;
+    }
+
+    /// <summary>Paints the cat with room around its window and looks for paint outside the window.</summary>
+    static bool FitsWindow(Cat cat)
+    {
+        const int room = 40, w = 320, h = 262;
+        using var canvas = new Canvas(w + 2 * room, h + 2 * room);
+        canvas.Paint(dc => { dc.PushTranslate(room + 160, room + 205); CatPainter.Draw(dc, cat); dc.Pop(); });
+        using var bmp = canvas.ToBitmap();
+        for (int y = 0; y < canvas.Height; y++)
+            for (int x = 0; x < canvas.Width; x++)
+                if ((x < room || y < room || x >= room + w || y >= room + h) && canvas.AlphaAt(x, y) > 0) return false;
+        return true;
     }
 
     static bool Simulate(int seed, StringBuilder log, HashSet<CatState> seen)

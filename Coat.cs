@@ -1,6 +1,5 @@
 using System.Collections.Generic;
 using System.Linq;
-using System.Windows.Media;
 
 namespace DesktopCat;
 
@@ -29,12 +28,7 @@ public sealed class Coat
 
     Coat(string id, string name) { Id = id; Name = name; }
 
-    static Brush B(string hex)
-    {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        b.Freeze();
-        return b;
-    }
+    static Brush B(string hex) => new(hex);
 
     static Coat Make(string id, string name, string fur, string furFar, string line, string fold, string light, string lightFar,
         string iris, string? stripes = null, string? paw = null, string? pawFar = null, string? tail = null, string? tip = null,

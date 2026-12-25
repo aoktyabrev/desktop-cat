@@ -2,10 +2,7 @@ using System;
 using System.Drawing;
 using System.IO;
 using System.Threading;
-using System.Windows.Media;
-using System.Windows.Media.Imaging;
 using Forms = System.Windows.Forms;
-using Wpf = System.Windows;
 
 namespace DesktopCat;
 
@@ -14,6 +11,9 @@ static class Program
     [STAThread]
     static int Main(string[] args)
     {
+        Forms.Application.SetUnhandledExceptionMode(Forms.UnhandledExceptionMode.ThrowException);
+        Forms.Application.EnableVisualStyles();
+
         if (args.Length == 2 && args[0] == "--check") return DevCheck.Run(args[1]);
 
         if (args.Length == 3 && args[0] == "--bench-window") return DevCheck.BenchWindow(args[1], args[2]);
@@ -25,20 +25,19 @@ static class Program
         using var mutex = new Mutex(true, "DesktopCat.SingleInstance", out bool first);
         if (!first) return 0;
 
-        var app = new Wpf.Application { ShutdownMode = Wpf.ShutdownMode.OnExplicitShutdown };
         var settings = Settings.Load(Settings.DefaultFile);
         CatPainter.Coat = Coat.Find(settings.Coat);
         var cat = new Cat { HuntCursor = settings.HuntCursor };
         if (args.Length == 1 && args[0] == "--jumpy") cat.JumpWeight = 100;   // for trying out the jumps
         using var icons = new DesktopIcons { Enabled = settings.PlayWithIcons };
-        var sounds = new Sounds { Volume = settings.Volume };
+        using var sounds = new Sounds { Volume = settings.Volume };
         cat.Sounded += sounds.Play;
-        var window = new CatWindow(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows };
+        using var window = new CatWindow(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows };
         window.SetSize(settings.Size);
 
         using var tray = new Forms.NotifyIcon { Icon = CreateIcon(), Text = "Кошка" };
         void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(); old?.Dispose(); }
-        using var menu = TrayMenu.Build(window, icons, sounds, settings, new Autostart(), RefreshIcon, app.Shutdown);
+        using var menu = TrayMenu.Build(window, icons, sounds, settings, new Autostart(), RefreshIcon, Forms.Application.Exit);
         tray.ContextMenuStrip = menu;
         tray.Visible = true;
         tray.MouseClick += (_, e) =>
@@ -52,18 +51,15 @@ static class Program
             menu.Show(Forms.Cursor.Position);
             Native.SetForegroundWindow(menu.Handle);   // otherwise it would not close on an outside click
         };
-        app.Startup += (_, _) =>
-        {
-            window.Show();
-            window.HasBall = settings.Ball;
-            window.SetBowl(settings.Bowl, settings.BowlX);
-            window.SetBox(settings.Box, settings.BoxX);
-            window.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
-            window.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
-        };
-        int code = app.Run();
+        window.Start();
+        window.HasBall = settings.Ball;
+        window.SetBowl(settings.Bowl, settings.BowlX);
+        window.SetBox(settings.Box, settings.BoxX);
+        window.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
+        window.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
+        Forms.Application.Run();
         tray.Visible = false;
-        return code;
+        return 0;
     }
 
     /// <summary>The tray icon is the cat's own head.</summary>
@@ -71,19 +67,17 @@ static class Program
     {
         var cat = new Cat(1);
         cat.PoseForPicture(CatState.Sit);
-        var v = new DrawingVisual();
-        using (var dc = v.RenderOpen())
+        using var canvas = new Canvas(32, 32);
+        canvas.Paint(dc =>
         {
-            dc.PushTransform(new ScaleTransform(0.68, 0.68));
-            dc.PushTransform(new TranslateTransform(23.5 - 13, 30 + 69));
-            CatPainter.Draw(dc, cat, 1);
-        }
-        var bmp = new RenderTargetBitmap(32, 32, 96, 96, PixelFormats.Pbgra32);
-        bmp.Render(v);
-        var enc = new PngBitmapEncoder();
-        enc.Frames.Add(BitmapFrame.Create(bmp));
+            dc.PushScale(0.68, 0.68);
+            dc.PushTranslate(23.5 - 13, 30 + 69);
+            CatPainter.Draw(dc, cat);
+            dc.Pop();
+            dc.Pop();
+        });
         using var ms = new MemoryStream();
-        enc.Save(ms);
+        using (var bmp = canvas.ToBitmap()) bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
         byte[] png = ms.ToArray();
 
         // An .ico container with a single PNG image keeps full colour and alpha

@@ -1,119 +1,70 @@
 using System;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
+using Forms = System.Windows.Forms;
 
 namespace DesktopCat;
 
 /// <summary>Tiny transparent window for one thing. It is repainted only when the thing changes.</summary>
-public sealed class ToyWindow : Window
+public sealed class ToyWindow : Overlay
 {
-    sealed class View : FrameworkElement
-    {
-        public required Action<DrawingContext> Paint;
-        public required Point Origin;
-        public double Size = 1;
-
-        protected override void OnRender(DrawingContext dc)
-        {
-            dc.PushTransform(new ScaleTransform(Size, Size));
-            dc.PushTransform(new TranslateTransform(Origin.X, Origin.Y));
-            Paint(dc);
-            dc.Pop();
-            dc.Pop();
-        }
-    }
-
     readonly Thing _thing;
-    readonly View _view;
     readonly Size _model;
+    readonly Point _origin;
+    readonly Action<Canvas> _paint;
     readonly Action _click;
-    IntPtr _hwnd;
-    bool _pressed;
     Native.POINT _press;
-    (int X, int Y, double Look, double Size) _shown;
+    (int X, int Y, double Look, double Scale) _shown;
 
-    public ToyWindow(Thing thing, string title, Size model, Point origin, Action<DrawingContext> paint, Action click)
-    {
-        _thing = thing;
-        _model = model;
-        _click = click;
-        Title = title;
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        ShowActivated = false;
-        Topmost = true;
-        Cursor = Cursors.Hand;
-        Content = _view = new View { Paint = paint, Origin = origin };
-        SourceInitialized += (_, _) => Native.MakeOverlay(_hwnd = new WindowInteropHelper(this).Handle);
-    }
+    public ToyWindow(Thing thing, string title, Size model, Point origin, Action<Canvas> paint, Action click) : base(title) =>
+        (_thing, _model, _origin, _paint, _click) = (thing, model, origin, paint, click);
+
+    protected override Forms.Cursor Cursor => Forms.Cursors.Hand;
 
     /// <summary>look: any number that changes together with the picture.</summary>
     public void Place(double size, double look)
     {
-        if (_view.Size != size || double.IsNaN(Width))
+        double scale = _thing.Scale = size * Dpi;
+        int x = (int)Math.Round(_thing.X - _origin.X * scale), y = (int)Math.Round(_thing.Y - _origin.Y * scale);
+        var now = (x, y, look, scale);
+        if (now == _shown) return;
+        if (look == _shown.Look && scale == _shown.Scale) Native.Move(Handle, x, y);
+        else Present(x, y, (int)Math.Ceiling(_model.Width * scale), (int)Math.Ceiling(_model.Height * scale), dc =>
         {
-            _view.Size = size;
-            Width = _model.Width * size;
-            Height = _model.Height * size;
-        }
-        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        _thing.Scale = size * dpi;
-        var now = ((int)Math.Round(_thing.X - _view.Origin.X * _thing.Scale), (int)Math.Round(_thing.Y - _view.Origin.Y * _thing.Scale), look, size);
-        if (now == _shown || _hwnd == IntPtr.Zero) return;
-        if (now.look != _shown.Look || now.size != _shown.Size) _view.InvalidateVisual();
+            dc.PushScale(scale, scale);
+            dc.PushTranslate(_origin.X, _origin.Y);
+            _paint(dc);
+            dc.Pop();
+            dc.Pop();
+        });
         _shown = now;
-        Native.Move(_hwnd, now.Item1, now.Item2);
     }
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    /// <summary>Takes the mouse only over the thing itself.</summary>
+    public void Feel(double x, double y)
     {
-        Native.GetCursorPos(out _press);
-        _pressed = CaptureMouse();
+        double dx = (x - _thing.X) / _thing.Scale, dy = (y - _thing.Y) / _thing.Scale;
+        SetSolid(Math.Abs(dx) < _model.Width / 2 - 3 && dy < 1 && dy > 6 - _origin.Y);
     }
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    protected override void MouseDown() => Native.GetCursorPos(out _press);
+
+    protected override void MouseMove()
     {
-        if (!_pressed) return;
         Native.GetCursorPos(out var c);
         if (!_thing.Held && Math.Abs(c.X - _press.X) + Math.Abs(c.Y - _press.Y) > 4) _thing.Grab(_press.X, _press.Y);
         if (_thing.Held) _thing.MoveHand(c.X, c.Y);
     }
 
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    protected override void MouseUp(bool released)
     {
-        if (!_pressed) return;
-        bool click = !_thing.Held;
-        ReleaseMouseCapture();
-        if (click) _click();
-    }
-
-    protected override void OnLostMouseCapture(MouseEventArgs e)
-    {
-        _pressed = false;
         if (_thing.Held) _thing.Release();
+        else if (released) _click();
     }
 }
 
 public static class ToyPainter
 {
-    static Brush B(string hex)
-    {
-        var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-        b.Freeze();
-        return b;
-    }
-
-    static Pen Line(string hex, double w)
-    {
-        var p = new Pen(B(hex), w) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
-        p.Freeze();
-        return p;
-    }
+    static Brush B(string hex) => new(hex);
+    static Pen Line(string hex, double w) => new(B(hex), w);
 
     static readonly Brush Yarn = B("#E2557B"), Shine = B("#33FFFFFF"), BowlBody = B("#4FA3D8"), BowlInside = B("#2F6E97"), Kibble = B("#A8693B"),
         KibbleLight = B("#C98A55"), Fish = B("#E8F4FB");
@@ -129,18 +80,18 @@ public static class ToyPainter
     {
         var g = new StreamGeometry();
         using var x = g.Open();
-        x.BeginFigure(a, true, true);
-        x.LineTo(b, true, true);
-        x.LineTo(c, true, true);
-        x.LineTo(d, true, true);
+        x.BeginFigure(a, true);
+        x.LineTo(b);
+        x.LineTo(c);
+        x.LineTo(d);
         return g;
     }
 
     /// <summary>The cat sits between the back and the front of the box.</summary>
-    public static void DrawBoxBack(DrawingContext dc) =>
+    public static void DrawBoxBack(Canvas dc) =>
         dc.DrawGeometry(CardDark, CardEdge, Quad(new(-38, -40), new(38, -40), new(43, -30), new(-43, -30)));
 
-    public static void DrawBoxFront(DrawingContext dc)
+    public static void DrawBoxFront(Canvas dc)
     {
         dc.DrawGeometry(CardFlap, CardEdge, Quad(new(-43, -31), new(-38, -40), new(-53, -45), new(-57, -36)));
         dc.DrawGeometry(CardFlap, CardEdge, Quad(new(43, -31), new(38, -40), new(53, -45), new(57, -36)));
@@ -156,13 +107,13 @@ public static class ToyPainter
     public static readonly Size BowlBox = new(56, 40);
     public static readonly Point BowlOrigin = new(28, 36);
 
-    public static void DrawBall(DrawingContext dc, double angle)
+    public static void DrawBall(Canvas dc, double angle)
     {
         var c = new Point(0, -Ball.R);
         var disc = new EllipseGeometry(c, Ball.R - 0.8, Ball.R - 0.8);
         dc.DrawGeometry(Yarn, null, disc);
         dc.PushClip(disc);
-        dc.PushTransform(new RotateTransform(angle, c.X, c.Y));
+        dc.PushRotate(angle, c.X, c.Y);
         for (int i = -2; i <= 2; i++)
         {
             dc.DrawEllipse(null, i % 2 == 0 ? Strand : StrandLight, new Point(c.X - 9, c.Y + 2), 7 + i * 3 + 6, 9 + i * 3 + 6);
@@ -174,7 +125,7 @@ public static class ToyPainter
         dc.DrawGeometry(null, YarnEdge, disc);
     }
 
-    public static void DrawBowl(DrawingContext dc, double food)
+    public static void DrawBowl(Canvas dc, double food)
     {
         dc.DrawEllipse(BowlInside, BowlEdge, new Point(0, -16), 20, 4.5);
         if (food > 0.01)
@@ -183,9 +134,9 @@ public static class ToyPainter
             var heap = new StreamGeometry();
             using (var g = heap.Open())
             {
-                g.BeginFigure(new Point(-w, -15), true, true);
-                g.QuadraticBezierTo(new Point(0, -16 - h * 2), new Point(w, -15), true, true);
-                g.QuadraticBezierTo(new Point(0, -11), new Point(-w, -15), true, true);
+                g.BeginFigure(new Point(-w, -15), true);
+                g.QuadraticBezierTo(new Point(0, -16 - h * 2), new Point(w, -15));
+                g.QuadraticBezierTo(new Point(0, -11), new Point(-w, -15));
             }
             dc.DrawGeometry(Kibble, null, heap);
             for (int i = 0; i < 7; i++)
@@ -197,19 +148,19 @@ public static class ToyPainter
         var body = new StreamGeometry();
         using (var g = body.Open())
         {
-            g.BeginFigure(new Point(-20, -16), true, true);
-            g.QuadraticBezierTo(new Point(0, -8), new Point(20, -16), true, true);
-            g.LineTo(new Point(24, -1), true, true);
-            g.LineTo(new Point(-24, -1), true, true);
+            g.BeginFigure(new Point(-20, -16), true);
+            g.QuadraticBezierTo(new Point(0, -8), new Point(20, -16));
+            g.LineTo(new Point(24, -1));
+            g.LineTo(new Point(-24, -1));
         }
         dc.DrawGeometry(BowlBody, BowlEdge, body);
         dc.DrawEllipse(Fish, null, new Point(-1, -5.5), 5, 2.4);
         var tail = new StreamGeometry();
         using (var g = tail.Open())
         {
-            g.BeginFigure(new Point(3, -5.5), true, true);
-            g.LineTo(new Point(8, -8), true, true);
-            g.LineTo(new Point(8, -3), true, true);
+            g.BeginFigure(new Point(3, -5.5), true);
+            g.LineTo(new Point(8, -8));
+            g.LineTo(new Point(8, -3));
         }
         dc.DrawGeometry(Fish, null, tail);
     }

@@ -14,7 +14,8 @@ static class Native
     const int WS_CAPTION = 0x00C00000;
     const int MinWindowWidth = 150, DWMWA_EXTENDED_FRAME_BOUNDS = 9, DWMWA_CLOAKED = 14;
     const int WS_EX_TRANSPARENT = 0x20, WS_EX_TOOLWINDOW = 0x80, WS_EX_NOACTIVATE = 0x08000000;
-    const uint SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10;
+    const uint SWP_NOSIZE = 1, SWP_NOZORDER = 4, SWP_NOACTIVATE = 0x10,
+        SWP_NOMOVE = 2, SWP_NOREDRAW = 8, SWP_NOCOPYBITS = 0x100, SWP_NOOWNERZORDER = 0x200, SWP_NOSENDCHANGING = 0x400;
 
     [DllImport("user32.dll")] public static extern bool GetCursorPos(out POINT p);
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
@@ -89,17 +90,18 @@ static class Native
         return name.ToString() == "Edit";
     }
 
-    public static void MakeOverlay(IntPtr h) =>
-        SetWindowLong(h, GWL_EXSTYLE, GetWindowLong(h, GWL_EXSTYLE) | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE);
-
     public static void SetClickThrough(IntPtr h, bool on)
     {
         int ex = GetWindowLong(h, GWL_EXSTYLE);
         SetWindowLong(h, GWL_EXSTYLE, on ? ex | WS_EX_TRANSPARENT : ex & ~WS_EX_TRANSPARENT);
     }
 
+    /// <summary>The picture is not redrawn or copied, which makes the move several times cheaper.</summary>
     public static void Move(IntPtr h, int x, int y) =>
-        SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOREDRAW | SWP_NOCOPYBITS | SWP_NOOWNERZORDER | SWP_NOSENDCHANGING);
+
+    public static void Resize(IntPtr h, int width, int height) =>
+        SetWindowPos(h, IntPtr.Zero, 0, 0, width, height, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
 
     /// <summary>Is a game, a video or a presentation covering the whole given monitor?</summary>
     public static bool IsFullscreenOn(System.Drawing.Rectangle monitor)

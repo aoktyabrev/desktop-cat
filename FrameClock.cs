@@ -1,15 +1,26 @@
 using System;
 using System.Runtime.InteropServices;
 using System.Threading;
-using System.Windows.Threading;
+using Forms = System.Windows.Forms;
 
 namespace DesktopCat;
 
-/// <summary>Calls the UI thread at a steady pace. WPF's own Rendering event is not tied to the
-/// monitor for transparent windows and may fire hundreds of times a second.</summary>
+/// <summary>Calls the UI thread at a steady pace.</summary>
 public sealed class FrameClock : IDisposable
 {
-    readonly Dispatcher _dispatcher = Dispatcher.CurrentDispatcher;
+    /// <summary>Invisible receiver of the ticks on the UI thread.</summary>
+    sealed class Post : Forms.NativeWindow
+    {
+        const int WM_APP = 0x8000;
+        readonly IntPtr _handle;
+        public required Action Tick;
+        public Post() { CreateHandle(new Forms.CreateParams { Parent = new IntPtr(-3) }); _handle = Handle; }     // message-only
+        public void Send() => PostMessage(_handle, WM_APP, IntPtr.Zero, IntPtr.Zero);
+        protected override void WndProc(ref Forms.Message m) { if (m.Msg == WM_APP) Tick(); else base.WndProc(ref m); }
+        [DllImport("user32.dll")] static extern bool PostMessage(IntPtr h, int m, IntPtr w, IntPtr l);
+    }
+
+    readonly Post _post;
     readonly Action _tick;
     readonly AutoResetEvent _hurry = new(false);
     volatile int _interval = 16;
@@ -19,6 +30,7 @@ public sealed class FrameClock : IDisposable
     public FrameClock(Action tick)
     {
         _tick = tick;
+        _post = new Post { Tick = () => { Interlocked.Exchange(ref _pending, 0); if (!_stopped) _tick(); } };
         new Thread(Run) { IsBackground = true, Name = "Frame clock" }.Start();
     }
 
@@ -35,7 +47,7 @@ public sealed class FrameClock : IDisposable
         }
     }
 
-    public void Dispose() { _stopped = true; _hurry.Set(); }
+    public void Dispose() { _stopped = true; _hurry.Set(); _post.DestroyHandle(); }
 
     void Run()
     {
@@ -48,7 +60,7 @@ public sealed class FrameClock : IDisposable
             if (timer != IntPtr.Zero && ms <= 33 && SetWaitableTimer(timer, ref due, 0, IntPtr.Zero, IntPtr.Zero, false)) WaitForSingleObject(timer, 1000);
             else _hurry.WaitOne(ms);
             if (_stopped || Interlocked.Exchange(ref _pending, 1) == 1) continue;   // the UI is busy: skip a frame
-            _dispatcher.BeginInvoke(DispatcherPriority.Render, () => { Interlocked.Exchange(ref _pending, 0); if (!_stopped) _tick(); });
+            _post.Send();
         }
         if (timer != IntPtr.Zero) CloseHandle(timer);
     }

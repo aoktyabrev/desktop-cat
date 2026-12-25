@@ -1,83 +1,49 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Windows;
-using System.Windows.Input;
-using System.Windows.Interop;
-using System.Windows.Media;
 using Forms = System.Windows.Forms;
 
 namespace DesktopCat;
 
-/// <summary>Small transparent topmost window that travels with the cat.
-/// Fully transparent pixels let clicks through to whatever is below.</summary>
-public sealed class CatWindow : Window
+/// <summary>Small transparent window that travels with the cat.</summary>
+public sealed class CatWindow : Overlay
 {
     // Window size and the ground point inside it, model units
     const double ModelW = 320, ModelH = 262, OriginX = 160, OriginY = 205;
 
-    sealed class View : FrameworkElement
-    {
-        public required Cat Cat;
-        public double Size, OffsetX, OffsetY;
-
-        protected override void OnRender(DrawingContext dc)
-        {
-            dc.PushTransform(new TranslateTransform(OriginX * Size + OffsetX, OriginY * Size + OffsetY));
-            dc.PushTransform(new ScaleTransform(Size, Size));
-            CatPainter.Draw(dc, Cat, VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            dc.Pop();
-            dc.Pop();
-        }
-    }
-
     public Cat Cat { get; }
     public event Action? MenuRequested;
 
-    readonly View _view;
     readonly Stopwatch _clock = Stopwatch.StartNew();
     FrameClock? _frames;
-    IntPtr _hwnd;
     double _last, _nextWorldCheck, _nextLedgeCheck, _ridingUntil;
     Native.RECT _supportFrame;
-    bool _clickThrough, _covered, _hiddenByUser, _pressed;
+    bool _started, _covered, _hiddenByUser;
     Native.POINT _pressPoint;
 
-    public CatWindow(Cat cat)
-    {
-        Cat = cat;
-        Title = "Кошка";
-        WindowStyle = WindowStyle.None;
-        AllowsTransparency = true;
-        Background = Brushes.Transparent;
-        ResizeMode = ResizeMode.NoResize;
-        ShowInTaskbar = false;
-        ShowActivated = false;
-        Topmost = true;
-        Content = _view = new View { Cat = cat };
-        SetSize(1.3);
+    public CatWindow(Cat cat) : base("Кошка") => Cat = cat;
 
-        SourceInitialized += (_, _) =>
-        {
-            _hwnd = new WindowInteropHelper(this).Handle;
-            Native.MakeOverlay(_hwnd);
-            RefreshWorld();
-            Cat.X = (Cat.World.Left + Cat.World.Right) / 2;
-            Cat.Y = Cat.World.Top + (Cat.World.Floor - Cat.World.Top) * 0.6;   // drops in from above
-            Place();
-            _frames = new FrameClock(Tick);
-        };
-        Closed += (_, _) => _frames?.Dispose();
+    /// <summary>The cat drops in from above and begins to live.</summary>
+    public void Start()
+    {
+        _started = true;
+        RefreshWorld();
+        Cat.X = (Cat.World.Left + Cat.World.Right) / 2;
+        Cat.Y = Cat.World.Top + (Cat.World.Floor - Cat.World.Top) * 0.6;
+        Place();
+        UpdateVisibility();
+        _frames = new FrameClock(Tick);
     }
 
-    public double Size => _view.Size;
-
-    public void SetSize(double size)
+    public override void Dispose()
     {
-        _view.Size = size;
-        Width = ModelW * size;
-        Height = ModelH * size;
+        _frames?.Dispose();
+        foreach (var w in new[] { _ballWindow, _bowlWindow, _boxWindow }) w?.Dispose();
+        base.Dispose();
     }
+
+    public double Size { get; private set; } = 1.3;
+    public void SetSize(double size) => Size = size;
 
     public bool ClimbWindows { get; set; } = true;
     public DesktopIcons? Icons { get; set; }
@@ -95,7 +61,7 @@ public sealed class CatWindow : Window
         set
         {
             if (value == HasBall) return;
-            if (!value) { Cat.Ball = null; _ballWindow!.Close(); _ballWindow = null; return; }
+            if (!value) { Cat.Ball = null; _ballWindow!.Dispose(); _ballWindow = null; return; }
             var ball = new Ball { World = Cat.World, Scale = Cat.Scale, X = Cat.X + 150 * Cat.Scale, Y = Cat.World.Top + (Cat.World.Floor - Cat.World.Top) * 0.5 };
             Cat.Ball = ball;
             _ballWindow = new ToyWindow(ball, "Клубок", ToyPainter.BallBox, ToyPainter.BallOrigin, dc => ToyPainter.DrawBall(dc, ball.Angle),
@@ -111,7 +77,7 @@ public sealed class CatWindow : Window
     public void SetBowl(bool on, double? x)
     {
         if (on == (Cat.Bowl is not null)) return;
-        if (!on) { Cat.Bowl = null; _bowlWindow!.Close(); _bowlWindow = null; return; }
+        if (!on) { Cat.Bowl = null; _bowlWindow!.Dispose(); _bowlWindow = null; return; }
         var bowl = new Bowl { World = Cat.World, Scale = Cat.Scale, X = x ?? Cat.World.Right - 250 * Cat.Scale, Y = Cat.World.Floor - 1 };
         Cat.Bowl = bowl;
         _bowlWindow = new ToyWindow(bowl, "Миска", ToyPainter.BowlBox, ToyPainter.BowlOrigin, dc => ToyPainter.DrawBowl(dc, bowl.Food), click: bowl.Fill);
@@ -124,7 +90,7 @@ public sealed class CatWindow : Window
     public void SetBox(bool on, double? x)
     {
         if (on == (Cat.Box is not null)) return;
-        if (!on) { Cat.Box = null; _boxWindow!.Close(); _boxWindow = null; return; }
+        if (!on) { Cat.Box = null; _boxWindow!.Dispose(); _boxWindow = null; return; }
         var box = new CardBox { World = Cat.World, Scale = Cat.Scale, X = x ?? Cat.World.Left + 330 * Cat.Scale, Y = Cat.World.Floor - 1 };
         Cat.Box = box;
         _boxWindow = new ToyWindow(box, "Коробка", ToyPainter.BoxBox, ToyPainter.BoxOrigin,
@@ -135,13 +101,11 @@ public sealed class CatWindow : Window
 
     void ShowToys()
     {
-        var v = _hiddenByUser || _covered ? Visibility.Hidden : Visibility.Visible;
-        if (_hwnd == IntPtr.Zero) return;
-        foreach (var w in new[] { _ballWindow, _bowlWindow })
-            if (w is not null && w.Visibility != v) w.Visibility = v;
+        bool v = _started && !_hiddenByUser && !_covered;
+        if (_ballWindow is not null) _ballWindow.Visible = v;
+        if (_bowlWindow is not null) _bowlWindow.Visible = v;
         // With the cat inside, the box is a part of the cat's picture
-        var b = Cat.State == CatState.Box ? Visibility.Hidden : v;
-        if (_boxWindow is not null && _boxWindow.Visibility != b) _boxWindow.Visibility = b;
+        if (_boxWindow is not null) _boxWindow.Visible = v && Cat.State != CatState.Box;
     }
 
     /// <summary>True while a thing is moving and needs every frame.</summary>
@@ -170,7 +134,6 @@ public sealed class CatWindow : Window
             moving |= box.Moving;
             if (before && !box.Moving) BoxMoved?.Invoke(box.X);
         }
-        if (_boxWindow is not null && (Cat.State == CatState.Box) == _boxWindow.IsVisible) ShowToys();
         return moving;
     }
 
@@ -207,12 +170,10 @@ public sealed class CatWindow : Window
             Native.GetCursorPos(out var c);
             Cat.Step(Math.Min(dt, Cat.IsCalm ? 0.1 : 0.05), c.X, c.Y);
             if (StepToys(Math.Min(dt, 0.05))) _ridingUntil = now + 0.2;
-            if (_clickThrough != Cat.IgnoresMouse)
-            {
-                _clickThrough = Cat.IgnoresMouse;
-                Native.SetClickThrough(_hwnd, _clickThrough);
-            }
+            SetSolid(!Cat.IgnoresMouse && CatPainter.Touches(Cat, new Point((c.X - Cat.X) / Cat.Scale, (c.Y - Cat.Y) / Cat.Scale)));
+            foreach (var w in new[] { _ballWindow, _bowlWindow, _boxWindow }) w?.Feel(c.X, c.Y);
             Place();
+            ShowToys();              // after the cat's own picture, so that the box never blinks
         }
         Sounds?.UpdatePurr(visible && Cat.Purring, Math.Min(dt, 0.5));
         _frames!.Interval = !visible ? 500 : Cat.IsFast || now < _ridingUntil ? 16
@@ -267,51 +228,41 @@ public sealed class CatWindow : Window
 
     void UpdateVisibility()
     {
-        var v = _hiddenByUser || _covered ? Visibility.Hidden : Visibility.Visible;
-        if (_hwnd != IntPtr.Zero && Visibility != v) Visibility = v;
+        Visible = _started && !_hiddenByUser && !_covered;
         ShowToys();
     }
 
     void Place()
     {
-        double dpi = VisualTreeHelper.GetDpi(this).DpiScaleX;
-        Cat.Scale = Size * dpi;
-        double left = Cat.X - OriginX * Cat.Scale, top = Cat.Y - OriginY * Cat.Scale;
+        double k = Cat.Scale = Size * Dpi;
+        double left = Cat.X - OriginX * k, top = Cat.Y - OriginY * k;
         int ix = (int)Math.Floor(left), iy = (int)Math.Floor(top);
-        _view.OffsetX = (left - ix) / dpi;   // keeps slow walking smooth between whole pixels
-        _view.OffsetY = (top - iy) / dpi;
-        Native.Move(_hwnd, ix, iy);
-        _view.InvalidateVisual();
+        Present(ix, iy, (int)Math.Ceiling(ModelW * k) + 1, (int)Math.Ceiling(ModelH * k) + 1, dc =>
+        {
+            dc.PushTranslate(Cat.X - ix, Cat.Y - iy);      // keeps slow walking smooth between whole pixels
+            dc.PushScale(k, k);
+            CatPainter.Draw(dc, Cat);
+            dc.Pop();
+            dc.Pop();
+        });
     }
 
     // ---------------------------------------------------------------- mouse
 
-    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
-    {
-        Native.GetCursorPos(out _pressPoint);
-        _pressed = CaptureMouse();
-    }
+    protected override void MouseDown() => Native.GetCursorPos(out _pressPoint);
 
-    protected override void OnMouseMove(MouseEventArgs e)
+    protected override void MouseMove()
     {
-        if (!_pressed || Cat.State == CatState.Dragged) return;
+        if (Cat.State == CatState.Dragged) return;
         Native.GetCursorPos(out var c);
         if (Math.Abs(c.X - _pressPoint.X) + Math.Abs(c.Y - _pressPoint.Y) > 6) Cat.BeginDrag();
     }
 
-    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    protected override void MouseUp(bool released)
     {
-        if (!_pressed) return;
-        bool click = Cat.State != CatState.Dragged;
-        ReleaseMouseCapture();
-        if (click) Cat.Poke();
+        if (Cat.State == CatState.Dragged) Cat.EndDrag();
+        else if (released) Cat.Poke();
     }
 
-    protected override void OnLostMouseCapture(MouseEventArgs e)
-    {
-        _pressed = false;
-        Cat.EndDrag();
-    }
-
-    protected override void OnMouseRightButtonUp(MouseButtonEventArgs e) => MenuRequested?.Invoke();
+    protected override void RightClick() => MenuRequested?.Invoke();
 }
