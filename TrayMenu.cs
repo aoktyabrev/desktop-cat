@@ -65,12 +65,7 @@ static class TrayMenu
         Toggle("Клубок", settings.Ball, v => window.HasBall = settings.Ball = v);
         bowl = Toggle("Миска", settings.Bowl, v => window.SetBowl(settings.Bowl = v, settings.BowlX));
         Toggle("Коробка", settings.Box, v => window.SetBox(settings.Box = v, settings.BoxX));
-        var toys = Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
-        // Off at every start: the user's layout is touched only on request
-        var push = new Forms.ToolStripMenuItem("Сдвигать иконки по-настоящему") { CheckOnClick = true };
-        menu.Items.Add(push);
-        cat.IconHit += (id, dir) => { if (push.Checked) icons.Push(id, dir); };
-        var restore = menu.Items.Add("Вернуть иконки на место", null, (_, _) => { push.Checked = false; icons.Restore(); });
+        Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var start = new Forms.ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => autostart.Enabled = !autostart.Enabled);
@@ -81,10 +76,6 @@ static class TrayMenu
         menu.Opening += (_, _) =>
         {
             sleep.Text = cat.State == CatState.Sleep ? "Разбудить" : "Уложить спать";
-            push.Enabled = toys.Checked && !icons.AutoArrange;
-            push.ToolTipText = icons.AutoArrange ? "Мешает «Упорядочить значки автоматически» в меню рабочего стола" : null;
-            restore.Enabled = icons.MovedCount > 0;
-            restore.Text = icons.MovedCount > 0 ? $"Вернуть иконки на место ({icons.MovedCount})" : "Вернуть иконки на место";
             start.Checked = autostart.Enabled;
             hide.Text = window.HiddenByUser ? "Показать" : "Спрятать";
         };

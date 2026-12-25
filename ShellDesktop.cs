@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace DesktopCat;
 
-/// <summary>COM access to the desktop view of Explorer. Use from one STA thread only.
+/// <summary>Read-only COM access to the desktop view of Explorer. Use from one STA thread only.
 /// Unused methods are declared just to keep the vtable order.</summary>
 sealed class ShellDesktop
 {
@@ -49,17 +49,6 @@ sealed class ShellDesktop
             return (name, pos);
         }
         finally { Marshal.FreeCoTaskMem(pidl); }
-    }
-
-    public void Move(int[] indexes, Native.POINT[] positions)
-    {
-        var pidls = new IntPtr[indexes.Length];
-        try
-        {
-            for (int i = 0; i < pidls.Length; i++) Check(_view.Item(indexes[i], out pidls[i]));
-            Check(_view.SelectAndPositionItems((uint)pidls.Length, pidls, positions, 0x80 /*SVSI_POSITIONITEM*/));
-        }
-        finally { foreach (var p in pidls) Marshal.FreeCoTaskMem(p); }
     }
 
     public double DpiScale => GetDpiForWindow(_list) / 96.0;
@@ -114,9 +103,7 @@ sealed class ShellDesktop
         void Items(); void GetSelectionMarkedItem(); void GetFocusedItem();
         [PreserveSig] int GetItemPosition(IntPtr pidl, out Native.POINT p);
         [PreserveSig] int GetSpacing(out Native.POINT p);
-        void GetDefaultSpacing(); void GetAutoArrange(); void SelectItem();
-        [PreserveSig] int SelectAndPositionItems(uint count, [MarshalAs(UnmanagedType.LPArray)] IntPtr[] pidls,
-            [MarshalAs(UnmanagedType.LPArray)] Native.POINT[] points, uint flags);
+        void GetDefaultSpacing(); void GetAutoArrange(); void SelectItem(); void SelectAndPositionItems();
         void SetGroupBy(); void GetGroupBy(); void SetViewProperty(); void GetViewProperty(); void SetTileViewProperties();
         void SetExtendedTileViewProperties(); void SetText(); void SetCurrentFolderFlags();
         [PreserveSig] int GetCurrentFolderFlags(out uint flags);

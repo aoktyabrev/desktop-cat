@@ -46,7 +46,7 @@ public sealed class Cat
     public IReadOnlyList<DesktopIcon> Icons = Array.Empty<DesktopIcon>();
 
     /// <summary>The cat has hit an icon: its id and the direction of the blow.</summary>
-    public event Action<long, int>? IconHit;
+    public event Action<long>? IconHit;
 
     public event Action<CatSound>? Sounded;
 
@@ -644,7 +644,7 @@ public sealed class Cat
                 VX = Math.Cos(a) * 55, VY = Math.Sin(a) * 55
             });
         }
-        if (push) IconHit?.Invoke(icon.Id, _dir);
+        if (push) IconHit?.Invoke(icon.Id);
     }
 
     /// <summary>Walks towards the cursor side but never past the edge. False when stuck at it.</summary>

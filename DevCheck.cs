@@ -23,7 +23,7 @@ static class DevCheck
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         Sounds.Generate(Path.Combine(dir, "sounds"));
         ok &= CheckLedges(log);
-        ok &= CheckIconGrid(log);
+        ok &= CheckIconRows(log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[5];
         Parallel.For(0, parts.Length, i =>
         {
@@ -92,64 +92,13 @@ static class DevCheck
         return 0;
     }
 
-    /// <summary>--icon-move FILE: puts a temporary file on the desktop, pushes only its icon,
-    /// restores it with a new keeper (as after a crash) and removes the file.</summary>
-    public static int MoveOwnIcon(string report)
-    {
-        var log = new StringBuilder();
-        bool ok = false;
-        string toy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), "DesktopCat test " + Guid.NewGuid().ToString("N") + ".txt");
-        string store = report + ".store.json";
-        try
-        {
-            var desktop = ShellDesktop.Connect() ?? throw new InvalidOperationException("no desktop view");
-            var keeper = new IconKeeper(desktop, store);
-            var original = keeper.Read().ToDictionary(q => q.Name, q => q.Position);
-            File.WriteAllText(toy, "");
-            string? name = null;
-            for (int i = 0; i < 50 && name is null; i++)
-            {
-                System.Threading.Thread.Sleep(100);
-                name = keeper.Read().Select(q => q.Name).FirstOrDefault(q => q.EndsWith(Path.GetFileName(toy), StringComparison.OrdinalIgnoreCase));
-            }
-            if (name is null) throw new InvalidOperationException("the test icon did not appear");
-            System.Threading.Thread.Sleep(300);
-            Native.POINT At() => keeper.Read().First(q => q.Name == name).Position;
-            bool OthersIntact() => keeper.Read().Where(q => q.Name != name).All(q => original.TryGetValue(q.Name, out var p) && p.Equals(q.Position));
-
-            var a = At();
-            bool pushed = keeper.Push(name, 1, p => System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).WorkingArea);
-            var b = At();
-            pushed &= keeper.Push(name, 1, p => System.Windows.Forms.Screen.FromPoint(new System.Drawing.Point(p.X, p.Y)).WorkingArea);
-            var c = At();
-            bool intact = OthersIntact();
-            new IconKeeper(desktop, store).Restore();
-            var d = At();
-            bool intactAfter = OthersIntact();
-            ok = pushed && !a.Equals(b) && !b.Equals(c) && a.Equals(d) && intact && intactAfter;
-            log.AppendLine($"{a.X},{a.Y} -> {b.X},{b.Y} -> {c.X},{c.Y} -> restored {d.X},{d.Y}; other icons intact: {intact}, {intactAfter}");
-        }
-        catch (Exception e) { log.AppendLine(e.ToString()); }
-        finally { File.Delete(toy); File.Delete(store); }
-        log.AppendLine(ok ? "OK" : "FAILED");
-        File.WriteAllText(report, log.ToString());
-        return ok ? 0 : 1;
-    }
-
     static int _lostTotal;
 
-    static bool CheckIconGrid(StringBuilder log)
+    static bool CheckIconRows(StringBuilder log)
     {
-        var area = (0, 0, 400, 400);
-        var cell = (75, 85);
-        var row = new[] { (21, 2), (96, 2), (21, 87) };
-        bool ok = IconGrid.PushTarget(row, 1, 1, cell, true, area) == (171, 2)        // free neighbour
-            && IconGrid.PushTarget(row, 0, 1, cell, true, area) == (96, 87)           // taken: goes diagonally
-            && IconGrid.PushTarget(row, 2, -1, cell, true, area) == (21, 172)         // screen edge: goes down
-            && IconGrid.PushTarget(new[] { (21, 2), (96, 2), (21, 87), (96, 87) }, 0, 1, cell, true, area) is null;
         var rows = Ledges.IconRows(new DesktopIcon[] { new(1, 21, 100, 32), new(2, 96, 100, 32), new(3, 300, 100, 32), new(4, 21, 185, 32) });
-        ok &= rows.Count == 3 && rows[0].Id == -1 && rows[0].Right == 136;
-        log.AppendLine("icon grid: " + (ok ? "ok" : "WRONG"));
+        bool ok = rows.Count == 3 && rows[0].Id == -1 && rows[0].Right == 136;
+        log.AppendLine("icon rows: " + (ok ? "ok" : "WRONG"));
         return ok;
     }
 
@@ -184,7 +133,7 @@ static class DevCheck
                 var cat = new Cat(100 + n) { World = new Bounds(0, 1400, 0, 900), X = 700, Y = 890, Icons = icons };
                 cat.Platforms = Ledges.Find(Ledges.IconRows(icons), cat.World, 130, 140);
                 bool hit = false;
-                cat.IconHit += (_, _) => hit = cat.State == wanted;
+                cat.IconHit += _ => hit = cat.State == wanted;
                 for (int i = 0; i < 400000 && !hit; i++) cat.Step(1 / 60.0, 100, 100);
                 double ox = n % cols * w + w / 2.0 - cat.X, oy = n / cols * h + 230 - cat.Y;
                 dc.PushClip(Box(n % cols * w, n / cols * h, w - 4, h - 4));
@@ -395,6 +344,7 @@ static class DevCheck
             Expect("bowl off is saved", !Settings.Load(file).Bowl);
             Item("Коробка").PerformClick();
             Expect("box off is saved", !Settings.Load(file).Box && cat.Box is null);
+            Expect("nothing in the menu moves icons", !menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Any(q => q.Text!.Contains("Сдвигать") || q.Text.Contains("на место")));
             Item("Клубок").PerformClick();
             Expect("ball off is saved", !Settings.Load(file).Ball);
             Item("Клубок").PerformClick();
@@ -505,14 +455,7 @@ static class DevCheck
         var icons = new List<DesktopIcon>();
         for (int c = 0; c < 4; c++) for (int r = 0; r < 9; r++) if ((c + r) % 4 != 3) icons.Add(new(icons.Count + 1, 21 + c * 75, 2 + r * 85, 32));
         for (int c = 0; c < 3; c++) for (int r = 0; r < 5; r++) icons.Add(new(icons.Count + 1, 1600 + c * 75, 597 + r * 85, 32));
-        cat.IconHit += (id, dir) =>
-        {
-            hits++;
-            int at = icons.FindIndex(q => q.Id == id);
-            var spots = icons.Select(q => ((int)q.Left, (int)q.Top)).ToList();
-            if (IconGrid.PushTarget(spots, at, dir, (75, 85), true, (0, 0, 1920, 1040)) is (int nx, int ny))
-                icons[at] = icons[at] with { Left = nx, Top = ny };
-        };
+        cat.IconHit += _ => hits++;
         double cx = 1200, cy = 700, tx = cx, ty = cy;
         for (int i = 0; i < 2 * 3600 * 60; i++)
         {

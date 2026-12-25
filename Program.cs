@@ -19,7 +19,6 @@ static class Program
         if (args.Length == 3 && args[0] == "--bench-window") return DevCheck.BenchWindow(args[1], args[2]);
         if (args.Length == 2 && args[0] == "--bench") return DevCheck.Bench(args[1]);
         if (args.Length == 2 && args[0] == "--check-menu") return DevCheck.CheckMenu(args[1]);
-        if (args.Length == 2 && args[0] == "--icon-move") return DevCheck.MoveOwnIcon(args[1]);
         if (args.Length == 2 && args[0] == "--icons") return DevCheck.DumpIcons(args[1]);
 
         using var mutex = new Mutex(true, "DesktopCat.SingleInstance", out bool first);

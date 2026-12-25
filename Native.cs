@@ -71,25 +71,6 @@ static class Native
         return GetLastInputInfo(ref info) ? unchecked((uint)Environment.TickCount - info.Time) / 1000.0 : 0;
     }
 
-    [StructLayout(LayoutKind.Sequential)]
-    struct GUITHREADINFO { public int Size, Flags; public IntPtr Active, Focus, Capture, MenuOwner, MoveSize, Caret; public RECT CaretRect; }
-    [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint thread, ref GUITHREADINFO info);
-    [DllImport("user32.dll")] static extern short GetAsyncKeyState(int key);
-
-    /// <summary>Dragging something or renaming a file: not the time to move icons.</summary>
-    public static bool UserIsBusyWithIcons()
-    {
-        if (GetAsyncKeyState(1) < 0 || GetAsyncKeyState(2) < 0) return true;
-        IntPtr h = GetForegroundWindow();
-        var name = new StringBuilder(64);
-        GetClassName(h, name, name.Capacity);
-        if (name.ToString() is not ("Progman" or "WorkerW")) return false;
-        var info = new GUITHREADINFO { Size = Marshal.SizeOf<GUITHREADINFO>() };
-        if (!GetGUIThreadInfo(GetWindowThreadProcessId(h, out _), ref info)) return false;
-        GetClassName(info.Focus, name.Clear(), name.Capacity);
-        return name.ToString() == "Edit";
-    }
-
     public static void SetClickThrough(IntPtr h, bool on)
     {
         int ex = GetWindowLong(h, GWL_EXSTYLE);
