@@ -5,11 +5,13 @@ using Microsoft.Win32;
 
 namespace DesktopCat;
 
-/// <summary>Saved between runs. Really moving icons is left out on purpose: it is enabled by hand each time.</summary>
+/// <summary>Saved between runs.</summary>
 public sealed class Settings
 {
     public double Size { get; set; } = 1.3;
     public string Coat { get; set; } = "ginger";
+    public bool SecondCat { get; set; }
+    public string SecondCoat { get; set; } = "gray";
     public double Volume { get; set; } = 0.08;
     public bool HuntCursor { get; set; } = true;
     public bool ClimbWindows { get; set; } = true;

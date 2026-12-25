@@ -25,46 +25,45 @@ static class Program
         if (!first) return 0;
 
         var settings = Settings.Load(Settings.DefaultFile);
-        CatPainter.Coat = Coat.Find(settings.Coat);
-        var cat = new Cat { HuntCursor = settings.HuntCursor };
+        var cat = new Cat { Coat = Coat.Find(settings.Coat) };
         if (args.Length == 1 && args[0] == "--jumpy") cat.JumpWeight = 100;   // for trying out the jumps
         using var icons = new DesktopIcons { Enabled = settings.PlayWithIcons };
         using var sounds = new Sounds { Volume = settings.Volume };
-        cat.Sounded += sounds.Play;
-        using var window = new CatWindow(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows };
-        window.SetSize(settings.Size);
+        using var home = new Household(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows, HuntCursor = settings.HuntCursor };
+        home.SetSize(settings.Size);
+        if (settings.SecondCat) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat) });
 
-        using var tray = new Forms.NotifyIcon { Icon = CreateIcon(), Text = "Кошка" };
-        void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(); old?.Dispose(); }
-        using var menu = TrayMenu.Build(window, icons, sounds, settings, new Autostart(), RefreshIcon, Forms.Application.Exit);
+        using var tray = new Forms.NotifyIcon { Icon = CreateIcon(cat.Coat), Text = "Кошка" };
+        void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(cat.Coat); old?.Dispose(); }
+        using var menu = TrayMenu.Build(home, icons, sounds, settings, new Autostart(), RefreshIcon, Forms.Application.Exit);
         tray.ContextMenuStrip = menu;
         tray.Visible = true;
         tray.MouseClick += (_, e) =>
         {
             if (e.Button != Forms.MouseButtons.Left) return;
-            window.HiddenByUser = false;
-            cat.Call();
+            home.HiddenByUser = false;
+            foreach (var c in home.Cats) c.Call();
         };
-        window.MenuRequested += () =>
+        home.MenuRequested += () =>
         {
             menu.Show(Forms.Cursor.Position);
             Native.SetForegroundWindow(menu.Handle);   // otherwise it would not close on an outside click
         };
-        window.Start();
-        window.HasBall = settings.Ball;
-        window.SetBowl(settings.Bowl, settings.BowlX);
-        window.SetBox(settings.Box, settings.BoxX);
-        window.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
-        window.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
+        home.Start();
+        home.HasBall = settings.Ball;
+        home.SetBowl(settings.Bowl, settings.BowlX);
+        home.SetBox(settings.Box, settings.BoxX);
+        home.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
+        home.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
         Forms.Application.Run();
         tray.Visible = false;
         return 0;
     }
 
-    /// <summary>The tray icon is the cat's own head.</summary>
-    static Icon CreateIcon()
+    /// <summary>The tray icon is the head of the first cat.</summary>
+    static Icon CreateIcon(Coat coat)
     {
-        var cat = new Cat(1);
+        var cat = new Cat(1) { Coat = coat };
         cat.PoseForPicture(CatState.Sit);
         using var canvas = new Canvas(32, 32);
         canvas.Paint(dc =>

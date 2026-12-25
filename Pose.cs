@@ -99,6 +99,12 @@ public sealed class Pose
         (32, -46), (21, 0), (3, 0), (9, 0), (190, -6, 18));
     public static readonly Pose Petted = Make((-13, -20, 19.5), (8, -42, 16), (16, -73, -6),
         (15, 0), (22, 0), (3, 0), (9, 0), (150, -9, 10), eye: 0, smile: 1);
+    public static readonly Pose Cuddle = Make((-13, -20, 19.5), (9, -40, 15.5), (21, -66, 8),
+        (15, 0), (22, 0), (3, 0), (9, 0), (150, -9, 9), eye: 0, ear: 0.15, smile: 1);
+    public static readonly Pose Lick = Make((-13, -21, 19.5), (10, -43, 15.5), (22, -76, 14),
+        (16, 0), (23, 0), (3, 0), (9, 0), (195, -8, 7), eye: 0.15, smile: 1);
+    public static readonly Pose Spar = Make((-14, -21, 19), (5, -45, 15), (12, -73, -4),
+        (36, -52), (21, 0), (3, 0), (9, 0), (190, -6, 24), ear: 0.45);
     public static readonly Pose Dangle = Make((-3, -27, 17), (0, -57, 14.5), (8, -80, 0),
         (14, -38), (19, -42), (6, -5), (13, -8), (235, 9, 9), ear: 0.45);
 }

@@ -23,12 +23,13 @@ static class DevCheck
         DrawToyScenes(Path.Combine(dir, "toys.png"));
         ok &= CheckLedges(log);
         ok &= CheckIconRows(log);
-        var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[5];
+        ok &= DrawPair(Path.Combine(dir, "pair.png"), log);
+        var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[8];
         Parallel.For(0, parts.Length, i =>
         {
             var part = new StringBuilder();
             var seen = new HashSet<CatState>();
-            parts[i] = (Simulate(i + 1, part, seen), part, seen);
+            parts[i] = (i < 5 ? Simulate(i + 1, part, seen) : SimulatePair(i + 1, part, seen), part, seen);
         });
         foreach (var part in parts) { ok &= part.Ok; log.Append(part.Log); }
         if (_lostTotal == 0) { ok = false; log.AppendLine("no window was ever closed underfoot"); }
@@ -279,8 +280,7 @@ static class DevCheck
                 for (int r = 0; r < states.Length; r++)
                 {
                     dc.DrawRectangle(new Brush(r % 2 == 0 ? "#101012" : "#C8D4DE"), null, new Rect(c * w, r * h, w, h));
-                    CatPainter.Coat = Coat.All[c];
-                    var cat = new Cat(7);
+                    var cat = new Cat(7) { Coat = Coat.All[c] };
                     cat.PoseForPicture(states[r]);
                     dc.PushTranslate(c * w + w / 2.0 + 8, r * h + 165);
                     dc.PushScale(1.3, 1.3);
@@ -288,7 +288,6 @@ static class DevCheck
                     dc.Pop(); dc.Pop();
                 }
         });
-        CatPainter.Coat = Coat.All[0];
 
     }
 
@@ -315,7 +314,7 @@ static class DevCheck
             var cat = new Cat(1);
             using var icons = new DesktopIcons();
             using var sounds = new Sounds { Volume = 0 };
-            using var window = new CatWindow(cat) { Icons = icons, Sounds = sounds };
+            using var window = new Household(cat) { Icons = icons, Sounds = sounds };
             var auto = new Autostart(key);
             int recoloured = 0;
             bool exited = false;
@@ -327,14 +326,20 @@ static class DevCheck
                 menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == text);
             void Pick(string parent, string child) => Item(parent).DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == child).PerformClick();
 
-            foreach (var c in Coat.All) { Pick("Окрас", c.Name); Expect("coat " + c.Id, CatPainter.Coat == c && Settings.Load(file).Coat == c.Id); }
+            foreach (var c in Coat.All) { Pick("Окрас", c.Name); Expect("coat " + c.Id, cat.Coat == c && Settings.Load(file).Coat == c.Id); }
             Expect("tray icon follows the coat", recoloured == Coat.All.Count);
+            Expect("one cat at first", window.Second is null && !Item("Окрас второй кошки").Available);
+            Item("Вторая кошка").PerformClick();
+            Expect("second cat on", window.Second is Cat two && two.Friend == cat && cat.Friend == two && Settings.Load(file).SecondCat && Item("Окрас второй кошки").Available);
+            Pick("Окрас второй кошки", "Сиамская");
+            Expect("coat of the second cat", window.Second!.Coat.Id == "siamese" && cat.Coat.Id == Coat.All[^1].Id && Settings.Load(file).SecondCoat == "siamese");
+            Expect("things are shared", window.Second.Ball == cat.Ball && window.Second.Bowl == cat.Bowl && window.Second.Box == cat.Box && cat.Box is not null);
             Pick("Размер", "Большая");
             Expect("size", window.Size == 1.9 && Settings.Load(file).Size == 1.9);
             Pick("Звук", "Выключен");
             Expect("sound off", sounds.Volume == 0 && Settings.Load(file).Volume == 0);
             Item("Охотиться на курсор").PerformClick();
-            Expect("hunt off", !cat.HuntCursor && !Settings.Load(file).HuntCursor);
+            Expect("hunt off", !cat.HuntCursor && !window.Second.HuntCursor && !Settings.Load(file).HuntCursor);
             Item("Запрыгивать на окна").PerformClick();
             Expect("windows off", !window.ClimbWindows && !Settings.Load(file).ClimbWindows);
             Item("Играть с иконками").PerformClick();
@@ -350,6 +355,8 @@ static class DevCheck
             Expect("ball on", window.HasBall && Settings.Load(file).Ball);
             Item("Покормить").PerformClick();
             Expect("feeding brings the bowl", cat.Bowl is { Food: 1 } && Settings.Load(file).Bowl);
+            Item("Вторая кошка").PerformClick();
+            Expect("second cat off", window.Second is null && cat.Friend is null && !Settings.Load(file).SecondCat);
             Item("Запускать вместе с Windows").PerformClick();
             Expect("autostart on", new Autostart(key).Enabled);
             Item("Запускать вместе с Windows").PerformClick();
@@ -430,6 +437,127 @@ static class DevCheck
             for (int x = 0; x < canvas.Width; x++)
                 if ((x < room || y < room || x >= room + w || y >= room + h) && canvas.AlphaAt(x, y) > 0) return false;
         return true;
+    }
+
+    /// <summary>Real moments of two cats together, one second after each of them began.</summary>
+    static bool DrawPair(string file, StringBuilder log)
+    {
+        const int w = 440, h = 230;
+        var scenes = new (string Name, Func<Cat, Cat, bool> Is)[]
+        {
+            ("cuddle", (a, b) => a.State == CatState.Cuddle && b.State == CatState.Cuddle), ("lick", (a, b) => a.State == CatState.Lick || b.State == CatState.Lick),
+            ("spar", (a, b) => a.State == CatState.Spar), ("tag", (a, b) => (a.State == CatState.Tag || b.State == CatState.Tag) && Math.Abs(a.X - b.X) < 220),
+            ("nap", (a, b) => a.LeansOnFriend || b.LeansOnFriend), ("box", (a, b) => a.State == CatState.Box && Math.Abs(a.X - b.X) < 220)
+        };
+        bool ok = true;
+        Save(3 * w, 2 * h, file, dc =>
+        {
+            dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, 3 * w, 2 * h));
+            for (int n = 0; n < scenes.Length; n++)
+            {
+                var world = new Bounds(0, 1600, 0, 900);
+                var a = new Cat(40 + n) { World = world, X = 600, Y = 899 };
+                var b = new Cat(60 + n) { World = world, X = 900, Y = 899, Coat = Coat.All[1] };
+                a.Box = b.Box = new CardBox { World = world, X = 800, Y = 899 };
+                a.Befriend(b);
+                double held = 0;
+                for (int i = 0; i < 2000000 && held < (n == 3 ? 0.5 : 1.2); i++)
+                {
+                    a.Box!.Step(1 / 60.0, a.Platforms);
+                    a.Step(1 / 60.0, 100, 100);
+                    b.Step(1 / 60.0, 100, 100);
+                    held = scenes[n].Is(a, b) ? held + 1 / 60.0 : 0;
+                }
+                if (held == 0) { ok = false; log.AppendLine("pair scene never happened: " + scenes[n].Name); }
+                dc.PushClip(Box(n % 3 * w, n / 3 * h, w - 4, h - 4));
+                dc.PushTranslate(n % 3 * w + w / 2.0 - (a.X + b.X) / 2, n / 3 * h + 200 - a.Y);
+                foreach (var c in b.LeansOnFriend ? new[] { a, b } : new[] { b, a })
+                {
+                    dc.PushTranslate(c.X, c.Y);
+                    dc.PushScale(c.Scale, c.Scale);
+                    CatPainter.Draw(dc, c);
+                    dc.Pop(); dc.Pop();
+                    ok &= FitsWindow(c);
+                }
+                dc.Pop(); dc.Pop();
+            }
+        });
+        log.AppendLine("pair scenes: " + (ok ? "ok" : "WRONG"));
+        return ok;
+    }
+
+    /// <summary>Two hours of two cats with shared things and moving windows. The second cat leaves for a while.</summary>
+    static bool SimulatePair(int seed, StringBuilder log, HashSet<CatState> seen)
+    {
+        const double dt = 1 / 60.0;
+        const int steps = 2 * 3600 * 60;
+        var rnd = new Random(seed);
+        var world = new Bounds(0, 2560, 0, 1392);
+        var cats = new[] { new Cat(seed) { World = world, X = 1000, Y = 300 }, new Cat(seed + 100) { World = world, X = 1300, Y = 300 } };
+        var ball = new Ball { World = world, X = 1500, Y = 100 };
+        var bowl = new Bowl { World = world, X = 60, Y = 1300 };
+        var box = new CardBox { World = world, X = 800, Y = 1300 };
+        foreach (var c in cats) (c.Ball, c.Bowl, c.Box) = (ball, bowl, box);
+        cats[0].Befriend(cats[1]);
+        var time = new Dictionary<CatState, double>();
+        double cx = 1200, cy = 700, tx = cx, ty = cy, naps = 0, crowd = 0;
+        int bouts = 0, cuddles = 0, both = 0;
+        var was = new CatState[2];
+        for (int i = 0; i < steps; i++)
+        {
+            if (rnd.Next(2000) == 0) { tx = rnd.Next(2560); ty = rnd.Next(1440); }
+            if (i % 40000 < 400) { tx = cats[i / 40000 % 2].X + Math.Sin(i * 0.2) * 40; ty = cats[i / 40000 % 2].Y - 50; }
+            cx += (tx - cx) * 0.12;
+            cy += (ty - cy) * 0.12;
+            if (i % 35000 == 20000) cats[i / 35000 % 2].BeginDrag();
+            if (i % 35000 == 20150) cats[i / 35000 % 2].EndDrag();
+            if (i % 60000 == 45000) foreach (var c in cats) c.Call();
+            if (i % 60000 == 0) bowl.Fill();
+            if (i % 45000 == 30000) ball.Grab(ball.X, ball.Y);
+            if (i % 45000 is > 30000 and < 30030) ball.MoveHand(ball.X + 25, ball.Y - 20);
+            if (i % 45000 == 30030) ball.Release();
+            bool alone = i is > 200000 and < 230000;
+            if (i == 200001) cats[0].Part();
+            if (i == 230000) cats[1].Befriend(cats[0]);
+
+            double drift = Math.Sin(i * 0.004) * 300;
+            var ledges = new List<Platform> { new(1, 500 + drift, 1100 + drift, 800 + drift / 4, 500 + drift), new(3, 100, 420, 600, 100) };
+            if (i / 3000 % 2 == 0) ledges.Add(new(2, 1200, 1800, 450, 1200));
+            ball.Step(dt, ledges);
+            bowl.Step(dt, Array.Empty<Platform>());
+            box.Step(dt, Array.Empty<Platform>());
+            for (int k = 0; k < 2; k++)
+            {
+                var c = cats[k];
+                if (alone && k == 1) continue;
+                c.Platforms = ledges;
+                c.Hour = i / 18000.0 % 24;
+                c.Step(dt, cx, cy);
+                if (c.State != was[k])
+                {
+                    if (c.State == CatState.Spar) bouts++;
+                    if (c.State == CatState.Cuddle) cuddles++;
+                    was[k] = c.State;
+                }
+                time[c.State] = time.GetValueOrDefault(c.State) + dt;
+                bool bad = !double.IsFinite(c.X + c.Y) || c.Pose.V.Any(q => !double.IsFinite(q)) || c.Particles.Count > 30
+                    || (c.State is not (CatState.Air or CatState.Dragged) && (c.Support == 0 ? Math.Abs(c.Y - world.Floor) > 0.01 : !ledges.Any(q => q.Id == c.Support && Math.Abs(q.Top - c.Y) < 0.01)))
+                    || (c.State != CatState.Dragged && (c.X < 0 || c.X > world.Right))
+                    || (alone && c.State is CatState.Cuddle or CatState.Lick or CatState.Spar or CatState.Tag && i > 200010);
+                if (!bad) continue;
+                log.AppendLine($"pair {seed}: bad state {c.State} at {i * dt:F1}s x={c.X} y={c.Y}");
+                return false;
+            }
+            if (cats[0].State == CatState.Box && cats[1].State == CatState.Box) both++;
+            if (cats[0].LeansOnFriend || cats[1].LeansOnFriend) naps += dt;
+            if (cats[0].Support == cats[1].Support && Math.Abs(cats[0].X - cats[1].X) < 45 * cats[0].Scale) crowd += dt;
+        }
+        double all = time.Values.Sum();
+        seen.UnionWith(time.Keys);
+        bool ok = both == 0 && bouts > 0 && cuddles > 0 && naps > 0;
+        log.AppendLine($"pair {seed}: cuddles {cuddles / 2}, bouts {bouts / 2}, napping side by side {naps / (steps * dt):P1}, on top of each other {crowd / (steps * dt):P1}, both in the box {both}{(ok ? "" : " WRONG")}; "
+            + string.Join(", ", time.OrderByDescending(q => q.Value).Select(q => $"{q.Key} {q.Value / all:P1}")));
+        return ok;
     }
 
     static bool Simulate(int seed, StringBuilder log, HashSet<CatState> seen)

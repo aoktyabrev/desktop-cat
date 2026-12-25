@@ -133,7 +133,7 @@ public abstract class Thing
 public sealed class Ball : Thing
 {
     public const double R = 13;
-    bool _thrown;
+    static long _throws;
 
     protected override double Radius => R;
     protected override double Bounciness => 0.55;
@@ -146,11 +146,11 @@ public sealed class Ball : Thing
     public override void Release()
     {
         base.Release();
-        _thrown = Math.Abs(VX) + Math.Abs(VY) > 150 * Scale;
+        if (Math.Abs(VX) + Math.Abs(VY) > 150 * Scale) Throw = System.Threading.Interlocked.Increment(ref _throws);
     }
 
-    /// <summary>True once after the user has thrown the ball.</summary>
-    public bool TakeThrown() { bool t = _thrown; _thrown = false; return t; }
+    /// <summary>Grows with every throw by the user; each cat remembers the last one it has seen.</summary>
+    public long Throw { get; private set; }
 }
 
 /// <summary>Cardboard box: every cat's favourite place.</summary>

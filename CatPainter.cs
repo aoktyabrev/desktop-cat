@@ -12,7 +12,7 @@ public static class CatPainter
     static readonly Brush White = B("#FFF6E8"), Pink = B("#F08D8D"), InnerEar = B("#F7B7A3"), Black = B("#2A1A10"),
         Glint = B("#FFFFFF"), Blush = B("#FF7F6B"), Shadow = B("#2B1233"), Heart = B("#F2557A"), Zed = B("#6F8FD8"), Spark = B("#FFD84D"), Ink = B("#4A2A14"), BubbleFill = B("#F8FFFFFF");
 
-    public static Coat Coat { get; set; } = Coat.All[0];
+    static Coat Coat = Coat.All[0];         // of the cat being drawn
 
     static readonly Brush TailShade = Shadow.Faded(0.16), LegShade = Shadow.Faded(0.13), SmallGlint = Glint.Faded(0.75);
     static readonly Ramp FarLeg = new((0, Shadow, 0.34), (0.75, Shadow, 0.10), (1, Shadow, 0.02)),
@@ -26,6 +26,7 @@ public static class CatPainter
 
     public static void Draw(Canvas dc, Cat cat)
     {
+        Coat = cat.Coat;
         var p = cat.Pose;
         double f = Math.Abs(cat.Facing) < 0.15 ? 0.15 * (cat.Facing < 0 ? -1 : 1) : cat.Facing;
 
@@ -70,7 +71,7 @@ public static class CatPainter
         double hr = p[P.HipR], cr = p[P.ChestR];
         Point head = new(p[P.HeadX], p[P.HeadY]);
         bool curled = cat.State == CatState.Sleep;
-        bool pawUp = cat.State is CatState.Groom or CatState.Bat or CatState.Paw or CatState.Kick || cat.Swatting;
+        bool pawUp = cat.State is CatState.Groom or CatState.Bat or CatState.Paw or CatState.Kick or CatState.Spar || cat.Swatting;
         bool onBack = p[P.Roll] > 0.5;
 
         var shoulder = new Point(chest.X, chest.Y + cr * 0.25);
@@ -391,7 +392,7 @@ public static class CatPainter
             dc.DrawGeometry(Ink, Stroke(Coat.Line, 0.8), Closed(new[] { new Point(nx - 3, ny + 4.6), new Point(nx, ny + 4.0), new Point(nx + 3, ny + 4.6), new Point(nx + 1.9, ny + 9), new Point(nx - 1.9, ny + 9) }));
             dc.DrawEllipse(Pink, null, new Point(nx, ny + 8), 1.7, 1.3);
         }
-        if (cat.State == CatState.Groom && Math.Sin(cat.Time * 9) > -0.3)
+        if (cat.State is CatState.Groom or CatState.Lick && Math.Sin(cat.Time * 9) > -0.3)
             dc.DrawEllipse(Pink, Stroke(Coat.Line, 0.7), new Point(nx + 0.5, ny + 7.5), 2.2, 3.4);
         var nose = Closed(new[] { new Point(nx - 2.5, ny - 0.5), new Point(nx, ny - 1.1), new Point(nx + 2.5, ny - 0.5), new Point(nx + 1.1, ny + 1.3), new Point(nx, ny + 2.1), new Point(nx - 1.1, ny + 1.3) });
         dc.DrawGeometry(Pink, Stroke(Coat.Line, 0.5), nose);
@@ -467,7 +468,7 @@ public static class CatPainter
     {
         double open = p[P.Eye], wide = 1 - Math.Max(0, side * lx) * 0.035;
         Point c = new(side * 8.4 + lx * 0.9, -2.2 + ly * 0.8);
-        bool hunts = cat.State is CatState.Stalk or CatState.Wiggle or CatState.Bat, happy = p[P.Smile] > 0.5;
+        bool hunts = cat.State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Spar, happy = p[P.Smile] > 0.5;
 
         // Light spots above the eyes work as brows
         double lift = hunts ? 1.6 : happy ? -1.0 : 0;

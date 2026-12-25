@@ -116,7 +116,7 @@ public sealed class Sounds : IDisposable
         return v.Voice;
     }
 
-    void Start(string name, double volume)
+    void Start(string name, double volume, double pitch = 1)
     {
         try
         {
@@ -124,19 +124,21 @@ public sealed class Sounds : IDisposable
             v.Stop();
             v.FlushSourceBuffers();
             v.SetVolume((float)volume);
+            v.SetFrequencyRatio((float)pitch, 0);
             v.SubmitSourceBuffer(_voices[name].Buffer);
             v.Start();
         }
         catch (SharpGenException) { Close(); }      // no sound device: tried again with the next sound
     }
 
-    public void Play(CatSound s)
+    /// <summary>pitch above 1 makes the voice higher.</summary>
+    public void Play(CatSound s, double pitch = 1)
     {
         if (Volume <= 0) return;
         string name = s.ToString().ToLowerInvariant();
         var all = _clips.Keys.Where(q => q.TrimEnd('2', '3', '4', '5', '6', '7', '8', '9') == name).ToList();
         if (all.Count > 1) all.Remove(_lastVoice);          // not the same one twice in a row
-        if (all.Count > 0) Start(_lastVoice = all[Random.Shared.Next(all.Count)], Volume);
+        if (all.Count > 0) Start(_lastVoice = all[Random.Shared.Next(all.Count)], Volume, pitch);
     }
 
     /// <summary>How much of a sound has been played, for the self-check.</summary>

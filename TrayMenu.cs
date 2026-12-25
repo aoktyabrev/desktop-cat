@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using Forms = System.Windows.Forms;
 
 namespace DesktopCat;
@@ -6,10 +7,9 @@ namespace DesktopCat;
 /// <summary>Menu of the tray icon and of the cat itself. Every choice is applied and saved at once.</summary>
 static class TrayMenu
 {
-    public static Forms.ContextMenuStrip Build(CatWindow window, DesktopIcons icons, Sounds sounds, Settings settings,
+    public static Forms.ContextMenuStrip Build(Household home, DesktopIcons icons, Sounds sounds, Settings settings,
         Autostart autostart, Action coatChanged, Action exit)
     {
-        var cat = window.Cat;
         var menu = new Forms.ContextMenuStrip();
         Forms.ToolStripMenuItem? bowl = null;
 
@@ -34,16 +34,19 @@ static class TrayMenu
             return parent;
         }
 
-        menu.Items.Add("Позвать", null, (_, _) => { window.HiddenByUser = false; cat.Call(); });
-        menu.Items.Add("Поиграть", null, (_, _) => { window.HiddenByUser = false; cat.Play(); });
+        menu.Items.Add("Позвать", null, (_, _) => { home.HiddenByUser = false; foreach (var c in home.Cats) c.Call(); });
+        menu.Items.Add("Поиграть", null, (_, _) => { home.HiddenByUser = false; foreach (var c in home.Cats) c.Play(); });
         menu.Items.Add("Покормить", null, (_, _) =>
         {
-            window.HiddenByUser = false;
-            if (cat.Bowl is null) bowl!.Checked = true;
-            cat.Bowl!.Fill();
-            cat.OfferFood();
+            home.HiddenByUser = false;
+            if (!bowl!.Checked) bowl.Checked = true;
+            home.Feed();
         });
-        var sleep = menu.Items.Add("Уложить спать", null, (_, _) => cat.ToggleSleep());
+        var sleep = menu.Items.Add("Уложить спать", null, (_, _) =>
+        {
+            bool wake = home.Cats.All(q => q.State == CatState.Sleep);
+            foreach (var c in home.Cats) if (wake || c.State != CatState.Sleep) c.ToggleSleep();
+        });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var coats = new (string, string)[Coat.All.Count];
@@ -51,33 +54,46 @@ static class TrayMenu
         Choice("Окрас", coats, () => settings.Coat, id =>
         {
             settings.Coat = id;
-            CatPainter.Coat = Coat.Find(id);
+            home.First.Coat = Coat.Find(id);
             coatChanged();
         });
+        Forms.ToolStripMenuItem? secondCoat = null;
+        Toggle("Вторая кошка", settings.SecondCat, v =>
+        {
+            settings.SecondCat = v;
+            if (v) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat) }); else home.RemoveSecond();
+            secondCoat!.Visible = v;
+        });
+        secondCoat = Choice("Окрас второй кошки", coats, () => settings.SecondCoat, id =>
+        {
+            settings.SecondCoat = id;
+            if (home.Second is Cat c) c.Coat = Coat.Find(id);
+        });
+        secondCoat.Visible = settings.SecondCat;
         Choice("Размер", new[] { ("Маленькая", 0.9), ("Средняя", 1.3), ("Большая", 1.9) }, () => settings.Size,
-            v => { settings.Size = v; window.SetSize(v); });
+            v => { settings.Size = v; home.SetSize(v); });
         Choice("Звук", new[] { ("Выключен", 0.0), ("Тихо", 0.08), ("Средне", 0.25), ("Громко", 0.6) }, () => settings.Volume,
             v => { settings.Volume = v; sounds.Volume = v; sounds.Play(CatSound.Meow); });
         menu.Items.Add(new Forms.ToolStripSeparator());
 
-        Toggle("Охотиться на курсор", settings.HuntCursor, v => cat.HuntCursor = settings.HuntCursor = v);
-        Toggle("Запрыгивать на окна", settings.ClimbWindows, v => window.ClimbWindows = settings.ClimbWindows = v);
-        Toggle("Клубок", settings.Ball, v => window.HasBall = settings.Ball = v);
-        bowl = Toggle("Миска", settings.Bowl, v => window.SetBowl(settings.Bowl = v, settings.BowlX));
-        Toggle("Коробка", settings.Box, v => window.SetBox(settings.Box = v, settings.BoxX));
+        Toggle("Охотиться на курсор", settings.HuntCursor, v => home.HuntCursor = settings.HuntCursor = v);
+        Toggle("Запрыгивать на окна", settings.ClimbWindows, v => home.ClimbWindows = settings.ClimbWindows = v);
+        Toggle("Клубок", settings.Ball, v => home.HasBall = settings.Ball = v);
+        bowl = Toggle("Миска", settings.Bowl, v => home.SetBowl(settings.Bowl = v, settings.BowlX));
+        Toggle("Коробка", settings.Box, v => home.SetBox(settings.Box = v, settings.BoxX));
         Toggle("Играть с иконками", settings.PlayWithIcons, v => icons.Enabled = settings.PlayWithIcons = v);
         menu.Items.Add(new Forms.ToolStripSeparator());
 
         var start = new Forms.ToolStripMenuItem("Запускать вместе с Windows", null, (_, _) => autostart.Enabled = !autostart.Enabled);
         menu.Items.Add(start);
-        var hide = menu.Items.Add("Спрятать", null, (_, _) => window.HiddenByUser = !window.HiddenByUser);
+        var hide = menu.Items.Add("Спрятать", null, (_, _) => home.HiddenByUser = !home.HiddenByUser);
         menu.Items.Add("Выход", null, (_, _) => exit());
 
         menu.Opening += (_, _) =>
         {
-            sleep.Text = cat.State == CatState.Sleep ? "Разбудить" : "Уложить спать";
+            sleep.Text = home.Cats.All(q => q.State == CatState.Sleep) ? "Разбудить" : "Уложить спать";
             start.Checked = autostart.Enabled;
-            hide.Text = window.HiddenByUser ? "Показать" : "Спрятать";
+            hide.Text = home.HiddenByUser ? "Показать" : "Спрятать";
         };
         return menu;
     }
