@@ -75,7 +75,10 @@ public sealed partial class Cat
 
     public CatState State { get; private set; } = CatState.Air;
     public Pose Pose { get; private set; } = Pose.Fall.Clone();
-    public double Facing { get; private set; } = 1;     // -1..1, animated
+    /// <summary>Which way the body looks: 1 right, 0 straight at the user, -1 left. The head turns first.</summary>
+    public double Facing { get; private set; } = 1;
+    public double HeadFacing { get; private set; } = 1;
+    double _turn = 1, _headTurn = 1;
     public double LookX { get; private set; }
     public double LookY { get; private set; }
     public double Pupil { get; private set; } = 0.5;    // 0 slit..1 round
@@ -96,7 +99,8 @@ public sealed partial class Cat
 
     /// <summary>Quick movement that needs the full frame rate.</summary>
     public bool IsFast => State is CatState.Run or CatState.Stalk or CatState.Wiggle or CatState.Air or CatState.Land or CatState.Bat or CatState.Dragged
-                          or CatState.Chase or CatState.Kick or CatState.Spin or CatState.Spar or CatState.Tag;
+                          or CatState.Chase or CatState.Kick or CatState.Spin or CatState.Spar or CatState.Tag
+                          || Math.Abs(Facing) < 0.99;
 
     /// <summary>True while the cat chases the cursor: it must not steal the user's clicks.</summary>
     public bool IgnoresMouse => State is CatState.Stalk or CatState.Wiggle or CatState.Bat or CatState.Paw or CatState.Kick
@@ -774,6 +778,7 @@ public sealed partial class Cat
                     break;
                 }
                 _dir = Math.Sign(left);
+                speed *= Math.Clamp((1 + Facing * _dir) / 2, State == CatState.Run ? 0.5 : 0.12, 1);     // turns round almost on the spot
                 VX = _dir * speed;
                 X += VX * dt;
                 break;
@@ -1060,7 +1065,12 @@ public sealed partial class Cat
             _ => 7
         };
         _base.MoveTowards(TargetPose(), 1 - Math.Exp(-dt * rate));
-        Facing += Math.Clamp(_dir - Facing, -dt * 12, dt * 12);
+        double turnTime = State is CatState.Idle or CatState.Walk or CatState.Sit or CatState.Crouch or CatState.Cuddle or CatState.Petted ? 0.45 : 0.24;
+        double turnStep = dt * 2 / turnTime, headStep = turnStep * 1.25;
+        _turn += Math.Clamp(_dir - _turn, -turnStep, turnStep);
+        _headTurn += Math.Clamp(_dir - _headTurn, -headStep, headStep);
+        Facing = Math.Sin(_turn * Math.PI / 2);
+        HeadFacing = Math.Sin(_headTurn * Math.PI / 2);
 
         var p = _base.Clone();
 

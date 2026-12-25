@@ -21,6 +21,7 @@ static class DevCheck
         ok &= DrawSteps(CatState.Walk, 5, Path.Combine(dir, "walk.png"), log);
         ok &= DrawSteps(CatState.Run, 2, Path.Combine(dir, "run.png"), log);
         DrawToyScenes(Path.Combine(dir, "toys.png"));
+        ok &= DrawTurns(Path.Combine(dir, "turn.png"), log);
         ok &= CheckLedges(log);
         ok &= CheckIconRows(log);
         ok &= DrawPair(Path.Combine(dir, "pair.png"), log);
@@ -437,6 +438,47 @@ static class DevCheck
             for (int x = 0; x < canvas.Width; x++)
                 if ((x < room || y < room || x >= room + w || y >= room + h) && canvas.AlphaAt(x, y) > 0) return false;
         return true;
+    }
+
+    /// <summary>A cat turning round while walking (two coats) and while sitting, frame by frame.</summary>
+    static bool DrawTurns(string file, StringBuilder log)
+    {
+        const int w = 200, h = 190, n = 10;
+        bool ok = true;
+        Save(n * w, 3 * h, file, dc =>
+        {
+            dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, n * w, 3 * h));
+            for (int row = 0; row < 3; row++)
+            {
+                var wanted = row == 2 ? CatState.Cuddle : CatState.Walk;
+                var cat = new Cat(row + 1) { World = new Bounds(0, 4000, 0, 900), X = 2000, Y = 899, Coat = Coat.All[row == 1 ? 6 : 0] };
+                var pal = row == 2 ? new Cat(9) { World = cat.World, X = 1700, Y = 899 } : null;
+                if (pal is not null) cat.Befriend(pal);
+                // Runs until a turn begins, then goes on from there
+                for (int i = 0; i < 2000000; i++)
+                {
+                    cat.Step(1 / 60.0, 100, 100);
+                    pal?.Step(1 / 60.0, 100, 100);
+                    if (cat.State == wanted && Math.Abs(cat.Facing) is > 0.9 and < 0.999) break;
+                }
+                double from = cat.Facing;
+                int frames = 0;
+                for (int i = 0; i < n; i++)
+                {
+                    dc.PushTranslate(i * w + w / 2.0, row * h + 165);
+                    dc.PushScale(cat.Scale, cat.Scale);
+                    cat.Particles.Clear();
+                    CatPainter.Draw(dc, cat);
+                    dc.Pop(); dc.Pop();
+                    if (MouseArea(cat) > 0.06) { ok = false; log.AppendLine($"turn {row}.{i}: the mouse area is off by {MouseArea(cat):P0}"); }
+                    ok &= FitsWindow(cat);
+                    for (int k = 0; k < 3; k++, frames++) cat.Step(1 / 60.0, 100, 100);
+                }
+                if (Math.Sign(cat.Facing) == Math.Sign(from)) { ok = false; log.AppendLine($"turn {row} did not happen"); }
+            }
+        });
+        log.AppendLine("turning round: " + (ok ? "ok" : "WRONG"));
+        return ok;
     }
 
     /// <summary>Real moments of two cats together, one second after each of them began.</summary>

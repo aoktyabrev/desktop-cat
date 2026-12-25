@@ -27,8 +27,8 @@ public static class CatPainter
     public static void Draw(Canvas dc, Cat cat)
     {
         Coat = cat.Coat;
-        var p = cat.Pose;
-        double f = Math.Abs(cat.Facing) < 0.15 ? 0.15 * (cat.Facing < 0 ? -1 : 1) : cat.Facing;
+        var p = Turned(cat);
+        double f = cat.Facing < 0 ? -1 : 1;
 
         if (cat.State == CatState.Box) ToyPainter.DrawBoxBack(dc);
         dc.PushRotate(cat.DragAngle, 0, -76);
@@ -43,12 +43,41 @@ public static class CatPainter
         foreach (var q in cat.Particles) DrawParticle(dc, q);
     }
 
+    /// <summary>The pose seen while the cat turns round through facing the user: its length is foreshortened,
+    /// the paws of the two sides move apart and the rump goes behind the chest. Nothing jumps at the
+    /// moment when the picture is mirrored, because the pose is symmetrical there.</summary>
+    static Pose Turned(Cat cat)
+    {
+        double c = Math.Abs(cat.Facing), h = Math.Abs(cat.HeadFacing);
+        if (c > 0.999 && h > 0.999) return cat.Pose;
+        var p = cat.Pose.Clone();
+        double side = Math.Sqrt(Math.Max(0, 1 - c * c)), body = Math.Max(c, 0.14);
+        p[P.HipX] *= body;
+        p[P.ChestX] *= body;
+        p[P.HeadX] *= cat.HeadFacing * (cat.Facing < 0 ? -1 : 1);
+        p[P.HeadTilt] *= h;
+        p[P.Rot] *= c;
+        p[P.HipY] -= 2 * side;
+        p[P.HeadY] += 2.5 * side;
+        double step = Math.Sin(Math.PI * c) * 5;        // the paws are lifted in turn
+        void Foot(P x, P y, double apart, double up)
+        {
+            p[x] = p[x] * c + apart * side;
+            if (p[y] > -3) p[y] -= up;
+        }
+        Foot(P.FrontNearX, P.FrontNearY, -7.5, step);
+        Foot(P.FrontFarX, P.FrontFarY, 7.5, 0);
+        Foot(P.BackNearX, P.BackNearY, -10, 3 * side);
+        Foot(P.BackFarX, P.BackFarY, 10, 3 * side + step * 0.6);
+        return p;
+    }
+
     /// <summary>Is this point, in model units from the cat's place, on the cat (or on its box)?</summary>
     public static bool Touches(Cat cat, Point q)
     {
         if (cat.State == CatState.Box && Math.Abs(q.X) < 52 && q.Y is > -42 and < 0) return true;
         if (Math.Abs(q.X) > 160 || Math.Abs(q.Y) > 210) return false;
-        var p = cat.Pose;
+        var p = Turned(cat);
         q = new Point(q.X * (cat.Facing < 0 ? -1 : 1), q.Y);
         Point hip = new(p[P.HipX], p[P.HipY]), chest = new(p[P.ChestX], p[P.ChestY]), head = new(p[P.HeadX], p[P.HeadY]);
         bool Near(Point a, Point b, double r)
@@ -73,6 +102,7 @@ public static class CatPainter
         bool curled = cat.State == CatState.Sleep;
         bool pawUp = cat.State is CatState.Groom or CatState.Bat or CatState.Paw or CatState.Kick or CatState.Spar || cat.Swatting;
         bool onBack = p[P.Roll] > 0.5;
+        bool frontal = Math.Abs(cat.Facing) < 0.5;       // both front legs before the body, both hind legs behind it
 
         var shoulder = new Point(chest.X, chest.Y + cr * 0.25);
         var thigh = new Point(hip.X - 1, hip.Y + hr * 0.15);
@@ -82,7 +112,7 @@ public static class CatPainter
         var backFar = Limb(thigh + new Vector(5, 0), new Point(p[P.BackFarX], p[P.BackFarY]), 1, 8.8, 5.8, 4.0);
 
         if (!curled) DrawTail(dc, cat, p, hip, hr);
-        foreach (var leg in new[] { backFar, frontFar })
+        foreach (var leg in frontal ? new[] { backFar, backNear } : new[] { backFar, frontFar })
         {
             DrawLimbLine(dc, leg);
             dc.DrawGeometry(Coat.FurFar, null, leg.Shape);
@@ -96,23 +126,31 @@ public static class CatPainter
         var neck = Taper(new[] { chest, chest + toHead * 0.5, head }, new[] { cr * 0.86, 11.5, 10.0 });
         dc.DrawGeometry(null, Stroke(Coat.Line, Outline * 2), body);
         dc.DrawGeometry(null, Stroke(Coat.Line, Outline * 2), neck);
-        DrawLimbLine(dc, backNear);
+        if (!frontal) DrawLimbLine(dc, backNear);
+        if (frontal) DrawLimbLine(dc, frontFar);
         if (!pawUp) DrawLimbLine(dc, frontNear);
 
         dc.DrawGeometry(Coat.Fur, null, body);
         dc.DrawGeometry(Coat.Fur, null, neck);
         dc.PushClip(body);
-        DrawBodyMarks(dc, hip, hr, chest, cr, onBack);
+        DrawBodyMarks(dc, hip, hr, chest, cr, onBack, Math.Abs(cat.Facing));
         dc.Pop();
 
-        dc.DrawGeometry(Coat.Fur, null, backNear.Shape);
+        if (!frontal) dc.DrawGeometry(Coat.Fur, null, backNear.Shape);
+        if (frontal) dc.DrawGeometry(Coat.Fur, null, frontFar.Shape);
         if (!pawUp) dc.DrawGeometry(Coat.Fur, null, frontNear.Shape);
         DrawVolume(dc, body, hip, hr, chest, cr);
-        if (!onBack) DrawThigh(dc, hip, thigh, hr);
-        ShadeLimb(dc, backNear);
-        if (!curled) DrawPaw(dc, backNear, Coat.Paw);        // asleep: the tail covers it
+        if (!onBack && !frontal) DrawThigh(dc, hip, thigh, hr);
+        if (frontal) { ShadeLimb(dc, frontFar); DrawPaw(dc, frontFar, Coat.Paw); }
+        else ShadeLimb(dc, backNear);
+        if (!curled && !frontal) DrawPaw(dc, backNear, Coat.Paw);        // asleep: the tail covers it
         if (!pawUp) { ShadeLimb(dc, frontNear); DrawPaw(dc, frontNear, Coat.Paw); }
-        if (!onBack && !curled) DrawBib(dc, chest, cr, head);
+        if (!onBack && !curled)
+        {
+            dc.PushTranslate(-7 * (1 - Math.Abs(cat.Facing)), 0);       // in the middle of the chest when it faces the user
+            DrawBib(dc, chest, cr, head);
+            dc.Pop();
+        }
 
         if (curled) DrawTail(dc, cat, p, hip, hr);
         // The head throws a soft shadow on the neck
@@ -154,14 +192,14 @@ public static class CatPainter
         dc.ShadeRound(ChestLight, chest + new Vector(-cr * 0.1, -cr * 0.45), cr * 0.9, cr * 0.7, body);
     }
 
-    static void DrawBodyMarks(Canvas dc, Point hip, double hr, Point chest, double cr, bool onBack)
+    static void DrawBodyMarks(Canvas dc, Point hip, double hr, Point chest, double cr, bool onBack, double seen)
     {
         Vector u = chest - hip;
         u /= Math.Max(u.Length, 0.01);
         Vector up = onBack ? new(-u.Y, u.X) : new(u.Y, -u.X);
         Point mid = hip + (chest - hip) / 2;
 
-        double level = 1 - Math.Abs(u.Y) * 1.5;   // the belly is hidden behind the paws when the body is upright
+        double level = (1 - Math.Abs(u.Y) * 1.5) * Math.Clamp(seen * 1.6 - 0.6, 0, 1);   // the belly is hidden behind the paws when the body is upright
         if (level > 0) dc.DrawEllipse(Coat.Belly, null, mid - up * (hr + 2.5), 26 * level, 9 * level);
 
         if (Coat.PatchA is not null) dc.DrawGeometry(Coat.PatchA, null, Blob(hip + (chest - hip) * 0.1 + up * (hr * 0.55), 16, 12, 1));
@@ -313,7 +351,8 @@ public static class CatPainter
     static List<Point> TailPoints(Cat cat, Pose p, Point hip, double hr, int n)
     {
         var pts = new List<Point>(n + 1);
-        Point c = hip + new Vector(-hr * 0.75, -hr * 0.2);
+        double seen = Math.Max(Math.Abs(cat.Facing), 0.2);     // foreshortened while the cat turns round
+        Point c = hip + new Vector(-hr * 0.75 * seen, -hr * 0.2);
         double angle = p[P.TailAngle];
         pts.Add(c);
         double limit = cat.State is CatState.Air or CatState.Dragged ? 1e9 : -4.5 + p[P.Drop];
@@ -321,7 +360,7 @@ public static class CatPainter
         {
             double s = (i + 1.0) / n;
             double a = (angle + Math.Sin(cat.Time * 2.3 - i * 0.42) * p[P.TailSway] * s * 2) * Math.PI / 180;
-            c += new Vector(Math.Cos(a), -Math.Sin(a)) * 5.4;
+            c += new Vector(Math.Cos(a) * seen, -Math.Sin(a)) * 5.4;
             if (c.Y > limit) c = c with { Y = limit };
             pts.Add(c);
             angle = Math.Min(angle + p[P.TailCurl], 362);   // never curls into a knot
@@ -331,8 +370,10 @@ public static class CatPainter
 
     static void DrawHead(Canvas dc, Cat cat, Pose p, Point pos)
     {
-        double lx = cat.LookX, ly = cat.LookY, ear = p[P.Ear];
+        double lx = cat.LookX * Math.Abs(cat.HeadFacing), ly = cat.LookY, ear = p[P.Ear];
+        int mirror = cat.HeadFacing < 0 ? -1 : 1;           // spots stay on their side of the face
         dc.PushTranslate(pos.X, pos.Y);
+        dc.PushScale(mirror * (cat.Facing < 0 ? -1 : 1), 1);
         dc.PushRotate(p[P.HeadTilt]);
 
         double twitch = Math.Sin(cat.Time * 0.9) > 0.985 ? Math.Sin(cat.Time * 40) * 2 : 0;
@@ -342,7 +383,7 @@ public static class CatPainter
             Point inner = new(s * 3.2 + ex, -13), outer = new(s * 18.5 + ex, -4);
             Point tip = new(s * (15 + ear * 9) + ex + (side == 1 ? twitch : 0), -29.5 + ear * 14);
             var g = Ear(inner, tip, outer, s, 1);
-            Brush fur = side < 0 ? Coat.EarLeft : Coat.EarRight;
+            Brush fur = side * mirror < 0 ? Coat.EarLeft : Coat.EarRight;
             dc.DrawGeometry(fur, Stroke(Coat.Line, Outline * 2), g);
             dc.DrawGeometry(fur, null, g);
             var hole = Ear(inner, tip, outer, s, 0.62);
@@ -359,8 +400,8 @@ public static class CatPainter
         dc.DrawGeometry(Coat.Fur, null, face);
         bool patches = Coat.PatchA is not null || Coat.PatchB is not null;
         if (patches) dc.PushClip(face);
-        if (Coat.PatchA is not null) dc.DrawGeometry(Coat.PatchA, null, Blob(new Point(-13 + lx * 0.6, -11), 13, 12, 2));
-        if (Coat.PatchB is not null) dc.DrawGeometry(Coat.PatchB, null, Blob(new Point(16 + lx * 0.6, -11), 12, 14, 5));
+        if (Coat.PatchA is not null) dc.DrawGeometry(Coat.PatchA, null, Blob(new Point(-13 * mirror + lx * 0.6, -11), 13, 12, 2));
+        if (Coat.PatchB is not null) dc.DrawGeometry(Coat.PatchB, null, Blob(new Point(16 * mirror + lx * 0.6, -11), 12, 14, 5));
         if (Coat.MaskRamp is not null) dc.ShadeRound(Coat.MaskRamp, new Point(lx * 1.1, 4 + ly * 0.7), 18, 16, face);
         if (Coat.Stripes is not null)
         {
@@ -407,6 +448,7 @@ public static class CatPainter
         dc.PushTranslate(nx, ny);
         dc.DrawGeometry(Coat.Line, null, WhiskerEdges);
         dc.DrawGeometry(White, null, Whiskers);
+        dc.Pop();
         dc.Pop();
         dc.Pop();
         dc.Pop();
