@@ -10,8 +10,12 @@ public sealed class Settings
 {
     public double Size { get; set; } = 1.3;
     public string Coat { get; set; } = "ginger";
+    public string Name { get; set; } = "";      // "": not given
+    public string Temper { get; set; } = "usual";
     public bool SecondCat { get; set; }
     public string SecondCoat { get; set; } = "gray";
+    public string SecondName { get; set; } = "";
+    public string SecondTemper { get; set; } = "usual";
     public double Volume { get; set; } = 0.08;
     public bool HuntCursor { get; set; } = true;
     public bool ClimbWindows { get; set; } = true;
@@ -38,6 +42,16 @@ public sealed class Settings
         set => (BirthDay, BirthMonth) = value ?? (0, 0);
     }
 
+    /// <summary>The names of the cats, for the tray icon.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string Names => (Name, SecondCat ? SecondName : "") switch
+    {
+        ("", "") => SecondCat ? "Кошки" : "Кошка",
+        (var a, "") => a,
+        ("", var b) => b,
+        var (a, b) => $"{a} и {b}"
+    };
+
     string _file = "";
 
     public static string DefaultFile => Path.Combine(
@@ -49,6 +63,7 @@ public sealed class Settings
         try { s = File.Exists(file) ? JsonSerializer.Deserialize<Settings>(File.ReadAllText(file)) ?? new() : new(); }
         catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException) { s = new(); }
         s._file = file;
+        (s.Name, s.SecondName) = (NameDialog.Clean(s.Name), NameDialog.Clean(s.SecondName));
         s.Size = double.IsFinite(s.Size) ? Math.Clamp(s.Size, 0.5, 3) : 1.3;
         s.Volume = double.IsFinite(s.Volume) ? Math.Clamp(s.Volume, 0, 1) : 0.08;
         if (s.Town is Town t && !(t.Name is not null && Math.Abs(t.Latitude) <= 90 && Math.Abs(t.Longitude) <= 180)) s.Town = null;

@@ -28,6 +28,15 @@ static partial class DevCheck
         ok &= CheckScreens(log);
         ok &= CheckLife(log);
         ok &= CheckIconRows(log);
+        ok &= CheckTempers(log);
+        ok &= CheckFright(log);
+        foreach (var s in new[] { CatState.Sit, CatState.Walk, CatState.Sleep })
+        {
+            var named = new Cat(7);
+            named.PoseForPicture(s);
+            named.Introduce(NameDialog.Clean(new string('Щ', 40)));
+            if (!FitsWindow(named)) { ok = false; log.AppendLine($"the longest name is cut off, {s}"); }
+        }
         ok &= DrawPair(Path.Combine(dir, "pair.png"), log);
         var parts = new (bool Ok, StringBuilder Log, HashSet<CatState> Seen)[8];
         Parallel.For(0, parts.Length, i =>
@@ -339,6 +348,14 @@ static partial class DevCheck
             Pick("Окрас второй кошки", "Сиамская");
             Expect("coat of the second cat", window.Second!.Coat.Id == "siamese" && cat.Coat.Id == Coat.All[^1].Id && Settings.Load(file).SecondCoat == "siamese");
             Expect("things are shared", window.Second.Ball == cat.Ball && window.Second.Bowl == cat.Bowl && window.Second.Box == cat.Box && cat.Box is not null);
+            foreach (var t in Temper.All) { Pick("Характер", t.Name); Expect("temper " + t.Id, cat.Temper == t && Settings.Load(file).Temper == t.Id); }
+            Pick("Характер второй кошки", "Ласковая");
+            Expect("temper of the second cat", window.Second.Temper.Id == "tender" && cat.Temper == Temper.All[^1] && Settings.Load(file).SecondTemper == "tender");
+            Expect("no names at first", settings.Names == "Кошки" && Item("Имя…").Available && Item("Имя второй кошки…").Available);
+            (settings.Name, settings.SecondName) = ("Мурка", "Барсик");
+            settings.Save();
+            Expect("names are saved", Settings.Load(file) is { Name: "Мурка", SecondName: "Барсик", Names: "Мурка и Барсик" });
+            Expect("names are cleaned", NameDialog.Clean(null) == "" && NameDialog.Clean(" Му\nрка ") == "Мурка" && NameDialog.Clean(new string('я', 40)).Length == 16);
             Pick("Размер", "Большая");
             Expect("size", window.Size == 1.9 && Settings.Load(file).Size == 1.9);
             Pick("Звук", "Выключен");
@@ -557,6 +574,71 @@ static partial class DevCheck
     }
 
     /// <summary>Two hours of two cats with shared things and moving windows. The second cat leaves for a while.</summary>
+    /// <summary>Hours of life of every character beside a usual cat: each must really live in its own way.</summary>
+    static bool CheckTempers(StringBuilder log)
+    {
+        const double dt = 1 / 30.0;
+        const int seeds = 8, steps = 3 * 3600 * 30;
+        var sum = new (double Sleep, double Wild, double Asks, double Love, double Box)[Temper.All.Count];
+        Parallel.For(0, sum.Length * seeds, n =>
+        {
+            int t = n / seeds, seed = n % seeds + 1;
+            var world = new Bounds(0, 2560, 0, 1392);
+            var cat = new Cat(seed) { World = world, X = 1000, Y = 1391, Temper = Temper.All[t] };
+            var pal = new Cat(seed + 100) { World = world, X = 1600, Y = 1391 };
+            var box = new CardBox { World = world, X = 800, Y = 1391 };
+            var ball = new Ball { World = world, X = 1500, Y = 1300 };
+            (cat.Box, cat.Ball) = (box, ball);
+            cat.Befriend(pal);
+            double sleep = 0, wild = 0, asks = 0, love = 0, inBox = 0;
+            cat.Sounded += s => { if (s == CatSound.Ask) asks++; };
+            for (int i = 0; i < steps; i++)
+            {
+                cat.Hour = pal.Hour = 10;
+                ball.Step(dt, Array.Empty<Platform>());
+                box.Step(dt, Array.Empty<Platform>());
+                cat.Step(dt, 300, 1300);
+                pal.Step(dt, 300, 1300);
+                if (cat.State == CatState.Sleep) sleep += dt;
+                if (cat.State == CatState.Box) inBox += dt;
+                if (cat.State is CatState.Run or CatState.Chase or CatState.Kick or CatState.Spar or CatState.Tag or CatState.Spin) wild += dt;
+                if (cat.State is CatState.Cuddle or CatState.Lick) love += dt;
+            }
+            lock (sum) sum[t] = (sum[t].Sleep + sleep, sum[t].Wild + wild, sum[t].Asks + asks, sum[t].Love + love, sum[t].Box + inBox);
+        });
+        double all = seeds * steps * dt;
+        for (int t = 0; t < sum.Length; t++)
+            log.AppendLine($"temper {Temper.All[t].Id}: sleeps {sum[t].Sleep / all:P1}, plays {sum[t].Wild / all:P1}, asks {sum[t].Asks / all * 3600:F1} times an hour, cuddles {sum[t].Love / all:P1}, in the box {sum[t].Box / all:P1}");
+        int Of(string id) => Temper.All.ToList().FindIndex(q => q.Id == id);
+        var (usual, lazy, rascal, tender, timid) = (sum[Of("usual")], sum[Of("lazy")], sum[Of("rascal")], sum[Of("tender")], sum[Of("timid")]);
+        bool ok = lazy.Sleep > usual.Sleep * 1.3 && lazy.Wild < usual.Wild * 0.8 && rascal.Wild > usual.Wild * 1.3 && rascal.Sleep < usual.Sleep
+            && tender.Asks > usual.Asks * 1.3 && tender.Love > usual.Love * 1.1 && timid.Box > usual.Box * 1.3;
+        log.AppendLine("tempers differ: " + (ok ? "ok" : "WRONG"));
+        return ok;
+    }
+
+    /// <summary>A quick cursor frightens only the timid cat, and even that one lets a slow hand stroke it.</summary>
+    static bool CheckFright(StringBuilder log)
+    {
+        (bool Ran, bool Petted) Try(string temper, double speed)
+        {
+            var cat = new Cat(5) { World = new Bounds(0, 2560, 0, 1392), X = 1300, Y = 1391, Temper = Temper.Find(temper), HuntCursor = false };
+            for (int i = 0; i < 100000 && !(i > 60 && cat.State == CatState.Sit); i++) cat.Step(1 / 60.0, 100, 100);
+            double x = cat.X - 700, y = cat.Y - 45, from = cat.X;
+            for (int i = 0; i < 700 / speed * 60; i++)
+            {
+                cat.Step(1 / 60.0, x += Math.Clamp(cat.X - x, -speed / 60, speed / 60), y);
+                if (cat.State == CatState.Run && cat.X >= from) return (true, false);
+            }
+            for (int i = 0; i < 180; i++) { cat.Step(1 / 60.0, cat.X + Math.Sin(i * 0.2) * 25, y); if (cat.State == CatState.Petted) return (false, true); }
+            return (false, false);
+        }
+        var (quick, slow, brave) = (Try("timid", 2500), Try("timid", 350), Try("usual", 2500));
+        bool ok = quick.Ran && slow.Petted && !brave.Ran;
+        log.AppendLine($"fright: quick {quick}, slow {slow}, usual cat {brave}" + (ok ? "" : " WRONG"));
+        return ok;
+    }
+
     static bool SimulatePair(int seed, StringBuilder log, HashSet<CatState> seen)
     {
         const double dt = 1 / 60.0;

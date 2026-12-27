@@ -29,16 +29,16 @@ static class Program
         if (!first) return 0;
 
         var settings = Settings.Load(Settings.DefaultFile);
-        var cat = new Cat { Coat = Coat.Find(settings.Coat) };
+        var cat = new Cat { Coat = Coat.Find(settings.Coat), Temper = Temper.Find(settings.Temper) };
         if (args.Length == 1 && args[0] == "--jumpy") cat.JumpWeight = 100;   // for trying out the jumps
         using var icons = new DesktopIcons { Enabled = settings.PlayWithIcons };
         using var sounds = new Sounds { Volume = settings.Volume };
         using var home = new Household(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows, HuntCursor = settings.HuntCursor };
         home.SetSize(settings.Size);
-        if (settings.SecondCat) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat) });
+        if (settings.SecondCat) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat), Temper = Temper.Find(settings.SecondTemper) });
 
-        using var tray = new Forms.NotifyIcon { Icon = CreateIcon(cat.Coat), Text = "Кошка" };
-        void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(cat.Coat); old?.Dispose(); }
+        using var tray = new Forms.NotifyIcon { Icon = CreateIcon(cat.Coat), Text = settings.Names };
+        void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(cat.Coat); tray.Text = settings.Names; old?.Dispose(); }
         using var menu = TrayMenu.Build(home, icons, sounds, settings, new Autostart(), RefreshIcon, Forms.Application.Exit);
         tray.ContextMenuStrip = menu;
         tray.Visible = true;

@@ -8,7 +8,7 @@ namespace DesktopCat;
 static class TrayMenu
 {
     public static Forms.ContextMenuStrip Build(Household home, DesktopIcons icons, Sounds sounds, Settings settings,
-        Autostart autostart, Action coatChanged, Action exit)
+        Autostart autostart, Action trayChanged, Action exit)
     {
         var menu = new Forms.ContextMenuStrip();
         Forms.ToolStripMenuItem? bowl = null;
@@ -61,21 +61,51 @@ static class TrayMenu
         {
             settings.Coat = id;
             home.First.Coat = Coat.Find(id);
-            coatChanged();
+            trayChanged();
         });
-        Forms.ToolStripMenuItem? secondCoat = null;
+
+        // Texts of the name items are set when the menu opens
+        Forms.ToolStripMenuItem NameItem(string title, Func<string> get, Action<string> set, Func<Cat?> whose)
+        {
+            var i = new Forms.ToolStripMenuItem(title + "…", null, (_, _) =>
+            {
+                string name = get();
+                if (!NameDialog.Ask(title, ref name)) return;
+                set(name);
+                settings.Save();
+                trayChanged();
+                whose()?.Introduce(name);
+            });
+            menu.Opening += (_, _) => i.Text = get() == "" ? title + "…" : $"{title}: {get().Replace("&", "&&")}";
+            menu.Items.Add(i);
+            return i;
+        }
+
+        var tempers = new (string, string)[Temper.All.Count];
+        for (int i = 0; i < tempers.Length; i++) tempers[i] = (Temper.All[i].Name, Temper.All[i].Id);
+        Choice("Характер", tempers, () => settings.Temper, id => home.First.Temper = Temper.Find(settings.Temper = id));
+        NameItem("Имя", () => settings.Name, v => settings.Name = v, () => home.First);
+
+        var second = new System.Collections.Generic.List<Forms.ToolStripMenuItem>();
         Toggle("Вторая кошка", settings.SecondCat, v =>
         {
             settings.SecondCat = v;
-            if (v) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat) }); else home.RemoveSecond();
-            secondCoat!.Visible = v;
+            if (v) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat), Temper = Temper.Find(settings.SecondTemper) }); else home.RemoveSecond();
+            foreach (var i in second) i.Visible = v;
+            trayChanged();
         });
-        secondCoat = Choice("Окрас второй кошки", coats, () => settings.SecondCoat, id =>
+        second.Add(Choice("Окрас второй кошки", coats, () => settings.SecondCoat, id =>
         {
             settings.SecondCoat = id;
             if (home.Second is Cat c) c.Coat = Coat.Find(id);
-        });
-        secondCoat.Visible = settings.SecondCat;
+        }));
+        second.Add(Choice("Характер второй кошки", tempers, () => settings.SecondTemper, id =>
+        {
+            settings.SecondTemper = id;
+            if (home.Second is Cat c) c.Temper = Temper.Find(id);
+        }));
+        second.Add(NameItem("Имя второй кошки", () => settings.SecondName, v => settings.SecondName = v, () => home.Second));
+        foreach (var i in second) i.Visible = settings.SecondCat;
         Choice("Размер", new[] { ("Маленькая", 0.9), ("Средняя", 1.3), ("Большая", 1.9) }, () => settings.Size,
             v => { settings.Size = v; home.SetSize(v); });
         Choice("Звук", new[] { ("Выключен", 0.0), ("Тихо", 0.08), ("Средне", 0.25), ("Громко", 0.6) }, () => settings.Volume,

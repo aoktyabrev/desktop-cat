@@ -39,6 +39,7 @@ public sealed partial class Cat
     readonly Random _rnd;
 
     public Coat Coat = Coat.All[0];
+    public Temper Temper = Temper.All[0];
     public double X, Y, VX, VY;
     public double Scale = 1.3;           // physical pixels per model unit
     public Bounds World;
@@ -177,6 +178,12 @@ public sealed partial class Cat
         Enter(CatState.Stalk, 7);
     }
 
+    /// <summary>Answers to its new name.</summary>
+    public void Introduce(string name)
+    {
+        if (name != "" && State != CatState.Home) Say(name + "!");
+    }
+
     public void OfferFood()
     {
         if (State is CatState.Dragged or CatState.Air) return;
@@ -255,6 +262,7 @@ public sealed partial class Cat
         UpdateNeeds(dt);
         UpdatePetting(dt, moved);
         UpdateHuntInterest(dt);
+        UpdateFright(dt);
         NoticeThings(dt);
         UpdateFriendship(dt);
         UpdateState(dt, cvx, cvy);
@@ -267,10 +275,10 @@ public sealed partial class Cat
     void UpdateNeeds(double dt)
     {
         double effort = State is CatState.Run or CatState.Air or CatState.Bat or CatState.Stalk or CatState.Chase or CatState.Spar or CatState.Tag ? 4 : 1;
-        Energy = Clamp01(Energy + (Napping ? dt / 100 : -dt * effort / 600));
-        if (!Napping) Boredom = Clamp01(Boredom + dt / 180);
+        Energy = Clamp01(Energy + (Napping ? dt / 100 : -dt * effort * Temper.Tiring / 600));
+        if (!Napping) Boredom = Clamp01(Boredom + dt * Temper.Playful / 180);
         if (Bowl is not null && State != CatState.Eat) Hunger = Clamp01(Hunger + dt / 2700);
-        Lonely = Clamp01(Lonely + (State == CatState.Petted ? -dt / 8 : State is CatState.Cuddle or CatState.Lick ? -dt / 20 : dt / 300));
+        Lonely = Clamp01(Lonely + (State == CatState.Petted ? -dt / 8 : State is CatState.Cuddle or CatState.Lick ? -dt / 20 : dt * Temper.Tender / 300));
     }
 
     bool CursorOverCat()
@@ -293,7 +301,7 @@ public sealed partial class Cat
         if (State is CatState.Sleep or CatState.Box or CatState.Belly)
         {
             Lonely = Clamp01(Lonely - dt / 8);   // purrs without waking up
-            if (State == CatState.Belly && _petIdle < 0.3 && (_bellyRub += dt) > 3)
+            if (State == CatState.Belly && _petIdle < 0.3 && (_bellyRub += dt) > Temper.BellyPatience)
             {
                 Say("Цап!");                      // the belly was a trap
                 Enter(CatState.Bat, 1.6);
@@ -317,13 +325,31 @@ public sealed partial class Cat
                          && _cx > World.Left && _cx < World.Right;
         bool tempting = HuntCursor && calm && !_begging && _ballFun <= 0 && reachable && !CursorOverCat()
                         && _cursorSpeed > 350 * Scale && Energy > 0.15 && _huntCooldown <= 0;
-        _excitement = Clamp01(_excitement + (tempting ? dt * (0.5 + 1.5 * Boredom) : -dt * 0.4));
+        _excitement = Clamp01(_excitement + (tempting ? dt * (0.5 + 1.5 * Boredom) * Temper.Hunting : -dt * 0.4));
         if (_excitement >= 0.8)
         {
             _excitement = 0;
             _pounces = 0;
             Enter(CatState.Stalk, 6);
         }
+    }
+
+    double _brave;               // seconds until it can be frightened again
+
+    /// <summary>A timid cat runs away when the cursor rushes at it; a slow hand may come and stroke it.</summary>
+    void UpdateFright(double dt)
+    {
+        _brave -= dt;
+        if (!Temper.Timid || _brave > 0 || _begging || _cursorSpeed < 900 * Scale || CursorOverCat()) return;
+        if (State is not (CatState.Idle or CatState.Walk or CatState.Sit or CatState.Groom)) return;
+        if (Math.Abs(_cx - X) > 260 * Scale || Math.Abs(_cy - (Y - 40 * Scale)) > 200 * Scale) return;
+        int away = _cx < X ? 1 : -1;
+        double room = away > 0 ? MaxX - X : X - MinX;
+        if (room < 120 * Scale) return;              // cornered, stays and hopes for the best
+        _brave = R(15, 40);
+        _excitement = 0;
+        Say("Ой!");
+        GoTo(X + away * Math.Min(room, R(300, 600) * Scale), run: true);
     }
 
     void Enter(CatState s, double duration)
@@ -1049,43 +1075,43 @@ public sealed partial class Cat
         bool palFree = pal is not null && pal.Welcomes(Visit.Cuddle);
         var options = new (double w, Action go)[]
         {
-            ((Energy < 0.25 ? 12 : Energy < 0.5 ? 1.5 : 0.25) * sleepy, () => Enter(CatState.Sleep, R(45, 120) * (Night ? 3 : 1))),
-            (Ball is not null && Energy > 0.3 ? 3 * Boredom * mood : 0, () => { _ballFun = R(15, 35); if (!FollowBall()) { _ballFun = 0; Enter(CatState.Sit, 2); } }),
+            ((Energy < 0.25 ? 12 : Energy < 0.5 ? 1.5 : 0.25) * sleepy * Temper.Sleepy, () => Enter(CatState.Sleep, R(45, 120) * (Night ? 3 : 1))),
+            (Ball is not null && Energy > 0.3 ? 3 * Boredom * mood * Temper.Playful : 0, () => { _ballFun = R(15, 35); if (!FollowBall()) { _ballFun = 0; Enter(CatState.Sit, 2); } }),
             (3 * room, () => GoTo(R(MinX, MaxX), run: false)),
             (3 * room, () => GoTo(X + (_rnd.Next(2) * 2 - 1) * R(120, 400) * Scale, run: false)),
             (prev == CatState.Sit ? 0.3 : 3, () => Enter(CatState.Sit, R(4, 12))),
             (prev == CatState.Groom ? 0 : prev == CatState.Sit ? 4 : 1, () => Enter(CatState.Groom, R(3, 7))),
             (prev == CatState.Stretch ? 0 : Morning ? 1.5 : 0.6, () => Enter(CatState.Stretch, 1.8)),
             // up onto a window, from one window to another, or back down
-            (windows.Count > 0 && Energy > 0.2 ? JumpWeight * (Support == 0 ? 1 : 0.4) : 0,
+            (windows.Count > 0 && Energy > 0.2 ? JumpWeight * Temper.Climbing * (Support == 0 ? 1 : 0.4) : 0,
                 () => PlanJumpTo(windows[_rnd.Next(windows.Count)])),
-            (rows.Count > 0 && Energy > 0.2 ? JumpWeight * (Support == 0 ? 0.7 : 0.4) : 0,
+            (rows.Count > 0 && Energy > 0.2 ? JumpWeight * Temper.Climbing * (Support == 0 ? 0.7 : 0.4) : 0,
                 () => PlanJumpTo(rows[_rnd.Next(rows.Count)])),
             // icons are toys
-            (atPaw.Count > 0 ? 5 * lively : 0, () => PlayWithPaw(atPaw[_rnd.Next(atPaw.Count)])),
-            (toSwat.Count > 0 ? 2 * lively : 0, () => PlanSwat(toSwat[_rnd.Next(toSwat.Count)])),
+            (atPaw.Count > 0 ? 5 * lively * Temper.Mischief : 0, () => PlayWithPaw(atPaw[_rnd.Next(atPaw.Count)])),
+            (toSwat.Count > 0 ? 2 * lively * Temper.Mischief : 0, () => PlanSwat(toSwat[_rnd.Next(toSwat.Count)])),
             (Support == 0 ? 0 : Support <= Scene.BranchId ? 5 : 1, PlanJumpDown),       // a tree is climbed for a while, not to live there
             // window habits; the tail must not hang over the window's buttons
-            (Support > 0 ? 1.5 * mood : 0, () => { _strokes = 0; Enter(CatState.Scratch, R(2, 4)); }),
-            (Support > 0 && _ground.Right - X > 190 * Scale && X - _ground.Left > 30 * Scale ? 3 : 0, () => Enter(CatState.Lounge, R(12, 35))),
-            (Support == 0 || _ground.Right - _ground.Left > 130 * Scale ? 1 : 0, () => { _bellyRub = 0; Enter(CatState.Belly, R(6, 14)); }),
-            (Energy > 0.35 ? 1.5 * Boredom * mood * room : 0, () => { _spinDir = _dir; Enter(CatState.Spin, R(2.2, 4)); }),
-            (BoxReady && !BoxTaken ? (sleepy > 1 ? 4 : 2) * (BadWeather ? 1.6 : 1) : 0, GoToBox),
+            (Support > 0 ? 1.5 * mood * Temper.Mischief : 0, () => { _strokes = 0; Enter(CatState.Scratch, R(2, 4)); }),
+            (Support > 0 && _ground.Right - X > 190 * Scale && X - _ground.Left > 30 * Scale ? 3 * Temper.Sleepy : 0, () => Enter(CatState.Lounge, R(12, 35))),
+            (Support == 0 || _ground.Right - _ground.Left > 130 * Scale ? Temper.Sleepy : 0, () => { _bellyRub = 0; Enter(CatState.Belly, R(6, 14)); }),
+            (Energy > 0.35 ? 1.5 * Boredom * mood * room * Temper.Playful : 0, () => { _spinDir = _dir; Enter(CatState.Spin, R(2.2, 4)); }),
+            (BoxReady && !BoxTaken ? (sleepy > 1 ? 4 : 2) * (BadWeather ? 1.6 : 1) * Temper.Hiding : 0, GoToBox),
             // the living wallpaper
-            (PreyInReach && Energy > 0.15 ? 14 * (0.5 + Boredom) * (Night ? 0.5 : 1) : 0, () => PlanSwat(Prey!.Value)),
+            (PreyInReach && Energy > 0.15 ? 14 * (0.5 + Boredom) * (Night ? 0.5 : 1) * Temper.Playful : 0, () => PlanSwat(Prey!.Value)),
             (FireX is double fire && fire > World.Left && fire < World.Right && Support == 0 && !ByFire ? Night || Evening ? 5 : 1.5 : 0, GoToFire),
             (QuarryInReach && Energy > 0.15 ? Quarry!.Value.Flees ? 6 : 16 * (0.5 + Boredom) : 0, GoSneak),
             (Wonder is not null && !_wondered ? 30 : 0, () => { _wondered = true; Enter(CatState.Sit, R(6, 12)); if (_rnd.Next(2) == 0) Say("Мр?"); }),
             (HomeWish, GoHome),
             // sudden dash across the desktop
-            (Energy > 0.4 ? 2.5 * Boredom * room * mood : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
+            (Energy > 0.4 ? 2.5 * Boredom * room * mood * Temper.Playful : 0, () => { Boredom = Clamp01(Boredom - 0.4); GoTo(R(MinX, MaxX), run: true); }),
             // the other cat: caresses, a mock fight with a chase, a nap side by side
-            (palFree ? 1.2 + 2 * Lonely : 0, () => GoVisit(Visit.Cuddle)),
-            (palFree && Energy > 0.3 && pal!.Energy > 0.25 ? 4 * Boredom * mood : 0, () => GoVisit(Visit.Play)),
+            (palFree ? (1.2 + 2 * Lonely) * Temper.Tender : 0, () => GoVisit(Visit.Cuddle)),
+            (palFree && Energy > 0.3 && pal!.Energy > 0.25 ? 4 * Boredom * mood * Temper.Mischief : 0, () => GoVisit(Visit.Play)),
             (pal is { State: CatState.Sleep } && Energy < 0.85 ? (Energy < 0.5 ? 6 : 1.5) * sleepy : 0, () => GoVisit(Visit.Nap)),
             (Crowded ? 12 * room : 0, () => GoTo(X + (X < Friend!.X ? -1 : 1) * R(90, 220) * Scale, run: false)),
             // comes to the cursor to ask for attention
-            (Night || UserAway ? 0 : (Lonely > 0.4 ? 4 * Lonely : 0) + (hungry ? 4 : 0), () => { _begging = true; GoTo(CursorSpot, run: false); }),
+            (Night || UserAway ? 0 : (Lonely > 0.4 ? 4 * Lonely * Temper.Tender : 0) + (hungry ? 4 : 0), () => { _begging = true; GoTo(CursorSpot, run: false); }),
         };
         double total = 0;
         foreach (var o in options) total += o.w;
