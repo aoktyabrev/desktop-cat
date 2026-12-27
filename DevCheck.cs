@@ -337,53 +337,54 @@ static partial class DevCheck
             window.SetBox(settings.Box, null);
             using var menu = TrayMenu.Build(window, icons, sounds, settings, auto, () => recoloured++, () => exited = true);
             System.Windows.Forms.ToolStripMenuItem Item(string text) =>
-                menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == text);
+                text.Split('/').Aggregate((System.Windows.Forms.ToolStripMenuItem?)null, (list, part) =>
+                    (list?.DropDownItems ?? menu.Items).OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == part))!;
             void Pick(string parent, string child) => Item(parent).DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().First(q => q.Text == child).PerformClick();
 
-            foreach (var c in Coat.All) { Pick("Окрас", c.Name); Expect("coat " + c.Id, cat.Coat == c && Settings.Load(file).Coat == c.Id); }
+            foreach (var c in Coat.All) { Pick("Кошка/Окрас", c.Name); Expect("coat " + c.Id, cat.Coat == c && Settings.Load(file).Coat == c.Id); }
             Expect("tray icon follows the coat", recoloured == Coat.All.Count);
-            Expect("one cat at first", window.Second is null && !Item("Окрас второй кошки").Available);
-            Item("Вторая кошка").PerformClick();
-            Expect("second cat on", window.Second is Cat two && two.Friend == cat && cat.Friend == two && Settings.Load(file).SecondCat && Item("Окрас второй кошки").Available);
-            Pick("Окрас второй кошки", "Сиамская");
+            Expect("one cat at first", window.Second is null && !Item("Вторая кошка/Окрас").Available);
+            Item("Вторая кошка/Включена").PerformClick();
+            Expect("second cat on", window.Second is Cat two && two.Friend == cat && cat.Friend == two && Settings.Load(file).SecondCat && Item("Вторая кошка/Окрас").Available);
+            Pick("Вторая кошка/Окрас", "Сиамская");
             Expect("coat of the second cat", window.Second!.Coat.Id == "siamese" && cat.Coat.Id == Coat.All[^1].Id && Settings.Load(file).SecondCoat == "siamese");
             Expect("things are shared", window.Second.Ball == cat.Ball && window.Second.Bowl == cat.Bowl && window.Second.Box == cat.Box && cat.Box is not null);
-            foreach (var t in Temper.All) { Pick("Характер", t.Name); Expect("temper " + t.Id, cat.Temper == t && Settings.Load(file).Temper == t.Id); }
-            Pick("Характер второй кошки", "Ласковая");
+            foreach (var t in Temper.All) { Pick("Кошка/Характер", t.Name); Expect("temper " + t.Id, cat.Temper == t && Settings.Load(file).Temper == t.Id); }
+            Pick("Вторая кошка/Характер", "Ласковая");
             Expect("temper of the second cat", window.Second.Temper.Id == "tender" && cat.Temper == Temper.All[^1] && Settings.Load(file).SecondTemper == "tender");
-            Expect("no names at first", settings.Names == "Кошки" && Item("Имя…").Available && Item("Имя второй кошки…").Available);
+            Expect("no names at first", settings.Names == "Кошки" && Item("Кошка/Имя…").Available && Item("Вторая кошка/Имя…").Available);
             (settings.Name, settings.SecondName) = ("Мурка", "Барсик");
             settings.Save();
             Expect("names are saved", Settings.Load(file) is { Name: "Мурка", SecondName: "Барсик", Names: "Мурка и Барсик" });
             Expect("names are cleaned", NameDialog.Clean(null) == "" && NameDialog.Clean(" Му\nрка ") == "Мурка" && NameDialog.Clean(new string('я', 40)).Length == 16);
-            Pick("Размер", "Большая");
+            Pick("Настройки/Размер", "Большая");
             Expect("size", window.Size == 1.9 && Settings.Load(file).Size == 1.9);
-            Pick("Звук", "Выключен");
+            Pick("Настройки/Звук", "Выключен");
             Expect("sound off", sounds.Volume == 0 && Settings.Load(file).Volume == 0);
-            Item("Охотиться на курсор").PerformClick();
+            Item("Игрушки и привычки/Охотиться на курсор").PerformClick();
             Expect("hunt off", !cat.HuntCursor && !window.Second.HuntCursor && !Settings.Load(file).HuntCursor);
-            Item("Запрыгивать на окна").PerformClick();
+            Item("Игрушки и привычки/Запрыгивать на окна").PerformClick();
             Expect("windows off", !window.ClimbWindows && !Settings.Load(file).ClimbWindows);
-            Item("Играть с иконками").PerformClick();
+            Item("Игрушки и привычки/Играть с иконками").PerformClick();
             Expect("icons off", !icons.Enabled && !Settings.Load(file).PlayWithIcons);
-            Item("Миска").PerformClick();
+            Item("Игрушки и привычки/Миска").PerformClick();
             Expect("bowl off is saved", !Settings.Load(file).Bowl);
-            Item("Коробка").PerformClick();
+            Item("Игрушки и привычки/Коробка").PerformClick();
             Expect("box off is saved", !Settings.Load(file).Box && cat.Box is null);
-            Expect("nothing in the menu moves icons", !menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().Any(q => q.Text!.Contains("Сдвигать") || q.Text.Contains("на место")));
-            Expect("wallpaper is off at first", !window.HasBackdrop && !Item("Погода").Available);
-            Pick("Время года", "Осень");
-            Pick("Время суток", "Ночь");
-            Pick("Погода", "Ясно");
+            Expect("nothing in the menu moves icons", !menu.Items.OfType<System.Windows.Forms.ToolStripMenuItem>().SelectMany(q => q.DropDownItems.OfType<System.Windows.Forms.ToolStripMenuItem>().Prepend(q)).Any(q => q.Text!.Contains("Сдвигать") || q.Text.Contains("на место")));
+            Expect("wallpaper is off at first", !window.HasBackdrop && !Item("Живые обои/Погода").Available);
+            Pick("Живые обои/Время года", "Осень");
+            Pick("Живые обои/Время суток", "Ночь");
+            Pick("Живые обои/Погода", "Ясно");
             Expect("wallpaper choices", window.Scene is { SeasonChoice: Season.Autumn, DayChoice: DayPart.Night, WeatherChoice: Weather.Clear }
                 && Settings.Load(file) is { Season: Season.Autumn, DayPart: DayPart.Night, Weather: Weather.Clear });
             settings.Town = new Town("Проверка", 50, 30);
-            Pick("Погода", "Настоящая");
+            Pick("Живые обои/Погода", "Настоящая");
             Expect("real weather and town are saved", window.Scene.WeatherChoice == Weather.Real && Settings.Load(file) is { Weather: Weather.Real, Town: { Name: "Проверка", Latitude: 50, Longitude: 30 } });
-            Item("Живые обои").PerformClick();
-            Expect("wallpaper on", window.HasBackdrop && Settings.Load(file).Backdrop && Item("Погода").Available);
-            Expect("house and fireworks are offered", Item("Отправить в домик").Available && Item("Салют").Available);
-            Item("Салют").PerformClick();
+            Item("Живые обои/Включены").PerformClick();
+            Expect("wallpaper on", window.HasBackdrop && Settings.Load(file).Backdrop && Item("Живые обои/Погода").Available);
+            Expect("house and fireworks are offered", Item("Отправить в домик").Available && Item("Живые обои/Салют").Available);
+            Item("Живые обои/Салют").PerformClick();
             window.Scene.Step(0.03, DateTime.Now, Array.Empty<Cat>());
             Expect("fireworks start", window.Scene.Rockets.Count > 0 && window.Scene.PartyNight);
             settings.Birthday = (29, 2);
@@ -393,19 +394,19 @@ static partial class DevCheck
             settings.Birthday = null;
             settings.Save();
             Expect("birthday is removed", Settings.Load(file).Birthday is null);
-            Item("Живые обои").PerformClick();
+            Item("Живые обои/Включены").PerformClick();
             Expect("wallpaper off", !window.HasBackdrop && !Settings.Load(file).Backdrop);
-            Item("Клубок").PerformClick();
+            Item("Игрушки и привычки/Клубок").PerformClick();
             Expect("ball off is saved", !Settings.Load(file).Ball);
-            Item("Клубок").PerformClick();
+            Item("Игрушки и привычки/Клубок").PerformClick();
             Expect("ball on", window.HasBall && Settings.Load(file).Ball);
             Item("Покормить").PerformClick();
             Expect("feeding brings the bowl", cat.Bowl is { Food: 1 } && Settings.Load(file).Bowl);
-            Item("Вторая кошка").PerformClick();
+            Item("Вторая кошка/Включена").PerformClick();
             Expect("second cat off", window.Second is null && cat.Friend is null && !Settings.Load(file).SecondCat);
-            Item("Запускать вместе с Windows").PerformClick();
+            Item("Настройки/Запускать вместе с Windows").PerformClick();
             Expect("autostart on", new Autostart(key).Enabled);
-            Item("Запускать вместе с Windows").PerformClick();
+            Item("Настройки/Запускать вместе с Windows").PerformClick();
             Expect("autostart off", !new Autostart(key).Enabled);
             Item("Спрятать").PerformClick();
             Expect("hide", window.HiddenByUser);
