@@ -84,9 +84,18 @@ static class TrayMenu
             return i;
         }
 
+        Forms.ToolStripMenuItem Friendship(Func<Cat?> whose)
+        {
+            var i = new Forms.ToolStripMenuItem("Дружба") { Enabled = false };
+            menu.Opening += (_, _) => i.Text = "Дружба: " + whose()?.Hearts;
+            into.Add(i);
+            return i;
+        }
+
         var tempers = new (string, string)[Temper.All.Count];
         for (int i = 0; i < tempers.Length; i++) tempers[i] = (Temper.All[i].Name, Temper.All[i].Id);
         var first = List("Кошка");
+        Friendship(() => home.First);
         NameItem("Имя", () => settings.Name, v => settings.Name = v, () => home.First);
         Choice("Характер", tempers, () => settings.Temper, id => home.First.Temper = Temper.Find(settings.Temper = id));
         Choice("Окрас", coats, () => settings.Coat, id =>
@@ -101,10 +110,12 @@ static class TrayMenu
         Toggle("Включена", settings.SecondCat, v =>
         {
             settings.SecondCat = v;
-            if (v) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat), Temper = Temper.Find(settings.SecondTemper) }); else home.RemoveSecond();
+            settings.Remember(home);
+            if (v) home.AddSecond(settings.MakeSecond()); else home.RemoveSecond();
             foreach (var i in second) i.Visible = v;
             trayChanged();
         });
+        second.Add(Friendship(() => home.Second));
         second.Add(NameItem("Имя", () => settings.SecondName, v => settings.SecondName = v, () => home.Second));
         second.Add(Choice("Характер", tempers, () => settings.SecondTemper, id =>
         {

@@ -7,6 +7,7 @@ public enum CatState
 {
     Idle, Walk, Run, Sit, Groom, Stretch, Sleep, Stalk, Wiggle, Crouch, Air, Land, Bat, Paw, Chase, Kick, Eat,
     Scratch, Lounge, Belly, Spin, Box, Petted, Dragged,
+    Rub,                                // against the cursor of a friend
     Cuddle, Lick, Spar, Tag,            // with the other cat
     Home                                // on the way to the house in the wallpaper or in it
 }
@@ -76,7 +77,7 @@ public sealed partial class Cat
             _userAway = value;
         }
     }
-    public bool Purring => (State == CatState.Petted && _petIdle < 1.2) || (State is CatState.Sleep or CatState.Box or CatState.Belly && _petMeter >= 130 && _petIdle < 3);
+    public bool Purring => (State == CatState.Petted && _petIdle < 1.2) || State == CatState.Rub || (State is CatState.Sleep or CatState.Box or CatState.Belly && _petMeter >= 130 && _petIdle < 3);
 
     /// <summary>What the cat stands on: a window (positive), a row of icons (negative) or the floor (0).</summary>
     public long Support { get; private set; }
@@ -267,6 +268,7 @@ public sealed partial class Cat
         UpdateFriendship(dt);
         UpdateState(dt, cvx, cvy);
         UpdatePose(dt);
+        HoldGift(dt);
         UpdateParticles(dt);
     }
 
@@ -296,6 +298,7 @@ public sealed partial class Cat
         _petMeter = Math.Max(0, _petMeter + (stroking ? moved / Scale : 0) - dt * 60);
         _petIdle = stroking ? 0 : _petIdle + dt;
         if (_petMeter < 130 && State != CatState.Petted) return;
+        if (_petIdle < 0.6) GrowFond(dt / 1500);
         _petMeter = Math.Min(_petMeter, 260);
 
         if (State is CatState.Sleep or CatState.Box or CatState.Belly)
@@ -363,7 +366,7 @@ public sealed partial class Cat
         if (s is not (CatState.Walk or CatState.Run or CatState.Crouch)) _planned = false;
         if (s is not (CatState.Walk or CatState.Crouch or CatState.Air or CatState.Paw)) _toyId = 0;
         if (s is not (CatState.Air or CatState.Dragged)) { VX = 0; VY = 0; }
-        if (s != CatState.Walk) _eatPlan = _firePlan = false;
+        if (s != CatState.Walk) { _eatPlan = _firePlan = _company = false; _gift = Gift.None; }
         if (s is not (CatState.Walk or CatState.Run or CatState.Idle or CatState.Crouch or CatState.Air or CatState.Land)) _visit = Visit.None;
         if (s is not (CatState.Walk or CatState.Crouch or CatState.Air)) _hop = 0;
     }
@@ -751,7 +754,8 @@ public sealed partial class Cat
     void GoTo(double x, bool run)
     {
         _targetX = Math.Clamp(OutOfFire(x), MinX, MaxX);
-        _eatPlan = _firePlan = _homePlan = false;
+        _eatPlan = _firePlan = _homePlan = _company = false;
+        _gift = Gift.None;
         _catchAt = 0;
         _hop = 0;
         Enter(run ? CatState.Run : CatState.Walk, 40);
@@ -857,14 +861,8 @@ public sealed partial class Cat
                         if (FoodReady) Enter(CatState.Eat, R(6, 10)); else Enter(CatState.Sit, 2);
                     }
                     else if (_firePlan) WarmUp();
-                    else if (_begging)
-                    {
-                        _begging = false;
-                        Say(Hunger > 0.6 && Bowl is { Food: <= 0.05 } ? "Кушать!" : "Мяу?");
-                        Sounded?.Invoke(CatSound.Ask);
-                        Lonely = Clamp01(Lonely - 0.3);
-                        Enter(CatState.Sit, R(5, 9));
-                    }
+                    else if (_gift != Gift.None) ContinueGift();
+                    else if (_begging || _company) ArriveToUser();
                     else if (_visit == Visit.None || !FollowFriend()) { _visit = Visit.None; Enter(CatState.Idle, R(0.6, 2.5)); }
                     break;
                 }
@@ -994,6 +992,7 @@ public sealed partial class Cat
                 Hunger = Clamp01(Hunger - dt / 9);
                 if (_t < _dur && Hunger > 0) break;
                 for (int i = 0; i < 2; i++) Emit(1, 0, ParticleKind.Heart);
+                GrowFond(0.005);
                 Enter(CatState.Groom, R(3, 6));             // washes up after the meal
                 break;
 
@@ -1010,6 +1009,8 @@ public sealed partial class Cat
                 Hit(toy, push: swipes == 2);        // one real push per game, the rest are just pats
                 break;
             }
+
+            case CatState.Rub: UpdateRub(dt); break;
 
             case CatState.Petted:
                 if (_petIdle > 1.6) Enter(CatState.Sit, R(3, 6));
@@ -1045,6 +1046,7 @@ public sealed partial class Cat
         {
             _greet = false;
             Call();
+            if (_missed > 0 && State == CatState.Walk) State = CatState.Run;       // cannot wait
             return;
         }
         // Closer than the place it runs to by more than the last step of the run, or it would never get out
@@ -1110,6 +1112,8 @@ public sealed partial class Cat
             (palFree && Energy > 0.3 && pal!.Energy > 0.25 ? 4 * Boredom * mood * Temper.Mischief : 0, () => GoVisit(Visit.Play)),
             (pal is { State: CatState.Sleep } && Energy < 0.85 ? (Energy < 0.5 ? 6 : 1.5) * sleepy : 0, () => GoVisit(Visit.Nap)),
             (Crowded ? 12 * room : 0, () => GoTo(X + (X < Friend!.X ? -1 : 1) * R(90, 220) * Scale, run: false)),
+            (CompanyWish, KeepCompany),
+            (GiftWish, GoFetch),
             // comes to the cursor to ask for attention
             (Night || UserAway ? 0 : (Lonely > 0.4 ? 4 * Lonely * Temper.Tender : 0) + (hungry ? 4 : 0), () => { _begging = true; GoTo(CursorSpot, run: false); }),
         };
@@ -1151,6 +1155,7 @@ public sealed partial class Cat
         CatState.Land => Pose.Land,
         CatState.Bat or CatState.Paw => Pose.Bat,
         CatState.Petted => Pose.Petted,
+        CatState.Rub => Pose.Rub,
         CatState.Cuddle => Pose.Cuddle,
         CatState.Lick => Pose.Lick,
         CatState.Spar => Pose.Spar,
@@ -1268,6 +1273,10 @@ public sealed partial class Cat
                 p[P.HeadX] += Math.Clamp(((_cx - X) / Scale * _dir - 16) * 0.15, -6, 6) + Math.Sin(_t * 3) * 1.5;
                 p[P.HeadTilt] += Math.Sin(_t * 3) * 8;
                 break;
+            case CatState.Rub:
+                p[P.HeadTilt] += Math.Sin(_t * 2.6) * 9;
+                p[P.HeadY] += Math.Sin(_t * 2.6) * 3;
+                break;
             case CatState.Air when Swatting:
                 // The paw swings down over the icon around the highest point
                 p[P.FrontNearX] += Math.Clamp(VY / Scale / 420, -1, 1) * 5;
@@ -1313,7 +1322,7 @@ public sealed partial class Cat
         else if (_cursorSpeed < 30 && Prey is DesktopIcon prey) { gx = prey.CenterX; gy = prey.CenterY; }
         else if (_cursorSpeed < 30 && ByFire) { gx = FireX!.Value; gy = Y - 25 * Scale; }
         double dx = (gx - hx) * _dir, dy = gy - hy, dist = Math.Sqrt(dx * dx + dy * dy);
-        bool watches = State is not (CatState.Sleep or CatState.Groom or CatState.Stretch or CatState.Petted or CatState.Eat or CatState.Cuddle or CatState.Lick);
+        bool watches = State is not (CatState.Sleep or CatState.Groom or CatState.Stretch or CatState.Petted or CatState.Rub or CatState.Eat or CatState.Cuddle or CatState.Lick);
         if (watches && (dist < 1100 * Scale || Wonder is not null) && dist > 1)
         {
             double near = Math.Min(1, dist / (60 * Scale));
@@ -1330,7 +1339,7 @@ public sealed partial class Cat
 
     void AddGait(Pose p, double dt)
     {
-        double speed = State == CatState.Spin ? 210 : State is CatState.Walk or CatState.Run or CatState.Stalk or CatState.Chase or CatState.Tag or CatState.Home ? Math.Abs(VX) / Scale : 0;
+        double speed = State == CatState.Spin ? 210 : State is CatState.Walk or CatState.Run or CatState.Stalk or CatState.Chase or CatState.Tag or CatState.Rub or CatState.Home ? Math.Abs(VX) / Scale : 0;
         _gaitAmount += ((speed > 1 ? 1 : 0) - _gaitAmount) * (1 - Math.Exp(-dt * 10));
         bool run = speed > 180;
         double stride = run ? 50 : State == CatState.Walk ? 30 : 24;

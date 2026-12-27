@@ -21,6 +21,9 @@ public sealed class Household : IDisposable
 
     public event Action? MenuRequested;
 
+    /// <summary>When the user was seen last; set before Start.</summary>
+    public Presence Presence { get; set; } = new(null);
+
     public IEnumerable<Cat> Cats => _cats.ConvertAll(q => q.Cat);
     public Cat First => _cats[0].Cat;
     public Cat? Second => _cats.Count > 1 ? _cats[1].Cat : null;
@@ -49,6 +52,7 @@ public sealed class Household : IDisposable
     {
         if (Second is not Cat cat) return;
         cat.Part();
+        cat.LetGo();
         _cats[1].Dispose();
         _cats.RemoveAt(1);
         if (_started) ShowToys();           // it might have been sitting in the box
@@ -418,7 +422,9 @@ public sealed class Household : IDisposable
     void RefreshWorld()
     {
         double hour = DateTime.Now.TimeOfDay.TotalHours;
-        bool away = Native.IdleSeconds() > 300;
+        double idle = Native.IdleSeconds();
+        bool away = idle > 300;
+        if (Presence.Look(DateTime.UtcNow, idle) is double hours) foreach (var w in _cats) w.Cat.Welcome(hours);
         foreach (var w in _cats)
         {
             w.Cat.World = AreaAt(w.Cat.X, w.Cat.Y, out bool covered);

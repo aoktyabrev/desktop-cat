@@ -30,6 +30,7 @@ static partial class DevCheck
         ok &= CheckIconRows(log);
         ok &= CheckTempers(log);
         ok &= CheckFright(log);
+        ok &= CheckBond(Path.Combine(dir, "bond.png"), log);
         foreach (var s in new[] { CatState.Sit, CatState.Walk, CatState.Sleep })
         {
             var named = new Cat(7);
@@ -357,6 +358,14 @@ static partial class DevCheck
             settings.Save();
             Expect("names are saved", Settings.Load(file) is { Name: "Мурка", SecondName: "Барсик", Names: "Мурка и Барсик" });
             Expect("names are cleaned", NameDialog.Clean(null) == "" && NameDialog.Clean(" Му\nрка ") == "Мурка" && NameDialog.Clean(new string('я', 40)).Length == 16);
+            (cat.Bond, window.Second.Bond) = (0.5, 0.25);
+            settings.Remember(window);
+            settings.Save();
+            Expect("affection is saved", Settings.Load(file) is { Bond: 0.5, SecondBond: 0.25 } && cat.Hearts == "♥♥♥♡♡" && Settings.Load(file).MakeSecond().Bond == 0.25);
+            window.Second.Bond = 0.3;
+            Item("Вторая кошка/Включена").PerformClick();
+            Item("Вторая кошка/Включена").PerformClick();
+            Expect("the second cat comes back a friend", window.Second!.Bond == 0.3);
             Pick("Настройки/Размер", "Большая");
             Expect("size", window.Size == 1.9 && Settings.Load(file).Size == 1.9);
             Pick("Настройки/Звук", "Выключен");
@@ -618,6 +627,92 @@ static partial class DevCheck
         return ok;
     }
 
+    /// <summary>How affection grows, what a friend does that a stranger does not, and the welcome after an absence.</summary>
+    static bool CheckBond(string file, StringBuilder log)
+    {
+        const double dt = 1 / 60.0;
+        bool all = true;
+        void Expect(string what, bool good) { all &= good; log.AppendLine($"bond, {what}: {(good ? "ok" : "WRONG")}"); }
+        var world = new Bounds(0, 2560, 0, 1392);
+
+        // A minute of strokes a day
+        var pet = new Cat(3) { World = world, X = 1000, Y = 1391 };
+        for (int i = 0; i < 600; i++) pet.Step(dt, 100, 100);
+        double after = 0;
+        for (int i = 0; i < 3600; i++) { pet.Step(dt, pet.X + 10 + Math.Sin(i * 0.2) * 25, pet.Y - 45); if (i == 1800) after = pet.Bond; }
+        Expect($"grows by {pet.Bond:F3} in a minute of strokes", after > 0.01 && pet.Bond > after && pet.Bond < 0.08);
+
+        (int Rubs, int Gifts, double Farthest, bool Lost) Live(double bond, int seed)
+        {
+            var ball = new Ball { World = world, X = 400, Y = 1391 };
+            var cat = new Cat(seed) { World = world, X = 1000, Y = 1391, Bond = bond, Ball = ball, HuntCursor = false };
+            int rubs = 0, gifts = 0;
+            double far = 0;
+            bool held = false, lost = false;
+            var was = cat.State;
+            for (int i = 0; i < 2 * 3600 * 60; i++)
+            {
+                if (i % 36000 == 18000) cat.BeginDrag();
+                if (i % 36000 == 18030) cat.EndDrag();
+                cat.Step(dt, 1800, 1340);
+                ball.Step(dt, Array.Empty<Platform>());
+                if (cat.State == CatState.Rub && was != CatState.Rub) rubs++;
+                was = cat.State;
+                if (held && !ball.Carried && Math.Abs(ball.X - 1800) < 120) gifts++;
+                held = ball.Carried;
+                if (held) far = Math.Max(far, Math.Abs(ball.X - cat.X) / cat.Scale);
+                lost |= held && cat.State != CatState.Walk;
+            }
+            return (rubs, gifts, far, lost);
+        }
+        var runs = new (int Rubs, int Gifts, double Farthest, bool Lost)[6];
+        Parallel.For(0, 6, i => runs[i] = Live(i < 3 ? 0.8 : 0, i % 3 + 1));
+        Expect($"a friend rubs {runs.Take(3).Sum(q => q.Rubs)} times and brings the ball {runs.Take(3).Sum(q => q.Gifts)} times in 6 hours, at most {runs.Max(q => q.Farthest):F0} units from it",
+            runs.Take(3).All(q => q.Rubs > 0 && !q.Lost && q.Farthest < 75) && runs.Take(3).Sum(q => q.Gifts) > 2);
+        Expect("a stranger does neither", runs.Skip(3).All(q => q.Rubs == 0 && q.Gifts == 0));
+
+        bool Meets(double bond, double hours)
+        {
+            var cat = new Cat(4) { World = world, X = 600, Y = 1391, Bond = bond };
+            for (int i = 0; i < 1200; i++) cat.Step(dt, 1800, 700);
+            if (cat.State != CatState.Sleep) cat.ToggleSleep();
+            cat.Welcome(hours);
+            for (int i = 0; i < 60 * 60; i++) { cat.Step(dt, 1800, 700); if (cat.Particles.Exists(q => q.Text == "Наконец-то!")) return true; }
+            return false;
+        }
+        Expect("a friend meets the user after a long absence only", Meets(0.5, 9) && !Meets(0.5, 0.2) && !Meets(0, 9));
+
+        var t0 = new DateTime(2026, 1, 1, 12, 0, 0, DateTimeKind.Utc);
+        var p = new Presence(null);
+        Expect("absence is measured", p.Look(t0, 0) is null && p.Look(t0.AddMinutes(4), 0) is null && p.Look(t0.AddHours(3), 3 * 3600 - 240) is null
+            && p.Look(t0.AddHours(4), 1) is > 3.8 and < 4 && p.Look(t0.AddHours(4.01), 0) is null && p.Look(t0, 0) is null && new Presence(t0).Look(t0.AddHours(10), 2) is > 9.9);
+
+        // Rubbing, the way with the ball both ways
+        Save(3 * 330, 230, file, dc =>
+        {
+            dc.DrawRectangle(new Brush("#78A0B4"), null, new Rect(0, 0, 990, 230));
+            for (int n = 0; n < 3; n++)
+            {
+                double cx = n == 1 ? 1800 : 300, inState = 0;
+                var ball = new Ball { World = world, X = n == 1 ? 500 : 2000, Y = 1391 };
+                var cat = new Cat(n + 5) { World = world, X = 1000, Y = 1391, Bond = 0.9, Ball = ball, HuntCursor = false };
+                for (int i = 0; i < 2000000 && inState < 1.5; i++)
+                {
+                    cat.Step(dt, cx, 1340);
+                    ball.Step(dt, Array.Empty<Platform>());
+                    inState = (n == 0 ? cat.State == CatState.Rub : ball.Carried) ? inState + dt : 0;
+                }
+                if (!FitsWindow(cat)) all = false;
+                dc.PushTranslate(n * 330 + 165 - cat.X, 205 - cat.Y);
+                void At(double x, double y, Action paint) { dc.PushTranslate(x, y); dc.PushScale(1.3, 1.3); paint(); dc.Pop(); dc.Pop(); }
+                At(cat.X, cat.Y, () => CatPainter.Draw(dc, cat));
+                if (n > 0) At(ball.X, ball.Y, () => ToyPainter.DrawBall(dc, ball.Angle));
+                dc.Pop();
+            }
+        });
+        return all;
+    }
+
     /// <summary>A quick cursor frightens only the timid cat, and even that one lets a slow hand stroke it.</summary>
     static bool CheckFright(StringBuilder log)
     {
@@ -646,7 +741,7 @@ static partial class DevCheck
         const int steps = 2 * 3600 * 60;
         var rnd = new Random(seed);
         var world = new Bounds(0, 2560, 0, 1392);
-        var cats = new[] { new Cat(seed) { World = world, X = 1000, Y = 300 }, new Cat(seed + 100) { World = world, X = 1300, Y = 300 } };
+        var cats = new[] { new Cat(seed) { World = world, X = 1000, Y = 300, Bond = 0.8 }, new Cat(seed + 100) { World = world, X = 1300, Y = 300 } };
         var ball = new Ball { World = world, X = 1500, Y = 100 };
         var bowl = new Bowl { World = world, X = 60, Y = 1300 };
         var box = new CardBox { World = world, X = 800, Y = 1300 };
@@ -701,7 +796,8 @@ static partial class DevCheck
                 log.AppendLine($"pair {seed}: bad state {c.State} at {i * dt:F1}s x={c.X} y={c.Y}");
                 return false;
             }
-            if (cats[0].State == CatState.Box && cats[1].State == CatState.Box) both++;
+            // While they are parted, the second cat does not exist and only its frozen copy may sit there
+            if (!alone && cats[0].State == CatState.Box && cats[1].State == CatState.Box) both++;
             if (cats[0].LeansOnFriend || cats[1].LeansOnFriend) naps += dt;
             if (cats[0].Support == cats[1].Support && Math.Abs(cats[0].X - cats[1].X) < 45 * cats[0].Scale) crowd += dt;
         }
@@ -716,7 +812,7 @@ static partial class DevCheck
     static bool Simulate(int seed, StringBuilder log, HashSet<CatState> seen)
     {
         var rnd = new Random(seed);
-        var cat = new Cat(seed) { World = new Bounds(0, 2560, 0, 1392), X = 1000, Y = 300 };
+        var cat = new Cat(seed) { World = new Bounds(0, 2560, 0, 1392), X = 1000, Y = 300, Bond = seed % 2 * 0.7 };
         var time = new Dictionary<CatState, double>();
         const double dt = 1 / 60.0;
         int landings = 0, lost = 0;

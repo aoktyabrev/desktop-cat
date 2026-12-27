@@ -61,13 +61,13 @@ public sealed class ToyWindow : Overlay
     protected override void MouseMove()
     {
         Native.GetCursorPos(out var c);
-        if (!_thing.Held && Math.Abs(c.X - _press.X) + Math.Abs(c.Y - _press.Y) > 4) _thing.Grab(_press.X, _press.Y);
-        if (_thing.Held) _thing.MoveHand(c.X, c.Y);
+        if (!_thing.InHand && Math.Abs(c.X - _press.X) + Math.Abs(c.Y - _press.Y) > 4) _thing.Grab(_press.X, _press.Y);
+        if (_thing.InHand) _thing.MoveHand(c.X, c.Y);
     }
 
     protected override void MouseUp(bool released)
     {
-        if (_thing.Held) _thing.Release();
+        if (_thing.InHand) _thing.Release();
         else if (released) _click();
     }
 }

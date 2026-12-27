@@ -12,7 +12,10 @@ public abstract class Thing
     public double X, Y, VX, VY;
     public double Scale = 1.3;
     public Bounds World;
-    public bool Held { get; private set; }
+    /// <summary>In somebody's hand or mouth.</summary>
+    public bool Held => InHand || Carried;
+    public bool InHand { get; private set; }
+    public bool Carried { get; private set; }
     /// <summary>Window underneath, 0 for the floor or the air.</summary>
     public long Support { get; private set; }
     public bool Resting { get; private set; }
@@ -26,7 +29,8 @@ public abstract class Thing
 
     public void Grab(double cursorX, double cursorY)
     {
-        Held = true;
+        InHand = true;
+        Carried = false;                // the user takes it from the cat
         Lift();
         _gripX = X - cursorX;
         _gripY = Y - cursorY;
@@ -39,11 +43,26 @@ public abstract class Thing
 
     public virtual void Release()
     {
-        Held = false;
+        InHand = false;
         double max = 1800 * Scale;
         VX = Math.Clamp(VX, -max, max);
         VY = Math.Clamp(VY, -max, max);
     }
+
+    /// <summary>A cat has it in its mouth and moves it itself.</summary>
+    public void Carry(double x, double y)
+    {
+        if (InHand) return;
+        if (!Carried) Lift();
+        Carried = true;
+        double r = Radius * Scale, old = X;
+        X = Math.Clamp(x, World.Left + r, Math.Max(World.Left + r, World.Right - r));
+        Y = Math.Min(y, World.Floor);
+        VX = VY = 0;
+        Moved((X - old) * 0.15);        // hangs and turns a little
+    }
+
+    public void Drop() => Carried = false;
 
     public void Kick(double vx, double vy)
     {
@@ -57,10 +76,10 @@ public abstract class Thing
 
     public void Step(double dt, IReadOnlyList<Platform> platforms)
     {
-        if (dt <= 0) return;
+        if (dt <= 0 || Carried) return;
         double r = Radius * Scale, left = World.Left + r, right = Math.Max(World.Left + r, World.Right - r);
         double oldX = X;
-        if (Held)
+        if (InHand)
         {
             double nx = Math.Clamp(_holdX, left, right), ny = Math.Min(_holdY, World.Floor), k = Math.Min(1, dt * 14);
             VX += ((nx - X) / dt - VX) * k;

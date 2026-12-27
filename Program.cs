@@ -29,13 +29,13 @@ static class Program
         if (!first) return 0;
 
         var settings = Settings.Load(Settings.DefaultFile);
-        var cat = new Cat { Coat = Coat.Find(settings.Coat), Temper = Temper.Find(settings.Temper) };
+        var cat = settings.MakeFirst();
         if (args.Length == 1 && args[0] == "--jumpy") cat.JumpWeight = 100;   // for trying out the jumps
         using var icons = new DesktopIcons { Enabled = settings.PlayWithIcons };
         using var sounds = new Sounds { Volume = settings.Volume };
         using var home = new Household(cat) { Icons = icons, Sounds = sounds, ClimbWindows = settings.ClimbWindows, HuntCursor = settings.HuntCursor };
         home.SetSize(settings.Size);
-        if (settings.SecondCat) home.AddSecond(new Cat { Coat = Coat.Find(settings.SecondCoat), Temper = Temper.Find(settings.SecondTemper) });
+        if (settings.SecondCat) home.AddSecond(settings.MakeSecond());
 
         using var tray = new Forms.NotifyIcon { Icon = CreateIcon(cat.Coat), Text = settings.Names };
         void RefreshIcon() { var old = tray.Icon; tray.Icon = CreateIcon(cat.Coat); tray.Text = settings.Names; old?.Dispose(); }
@@ -53,6 +53,7 @@ static class Program
             menu.Show(Forms.Cursor.Position);
             Native.SetForegroundWindow(menu.Handle);   // otherwise it would not close on an outside click
         };
+        home.Presence = new Presence(settings.LastSeen);
         home.Start();
         home.HasBall = settings.Ball;
         home.SetBowl(settings.Bowl, settings.BowlX);
@@ -65,7 +66,11 @@ static class Program
         home.HasBackdrop = settings.Backdrop;
         home.BoxMoved += x => { settings.BoxX = x; settings.Save(); };
         home.BowlMoved += x => { settings.BowlX = x; settings.Save(); };
+        void Remember() { settings.Remember(home); settings.Save(); }
+        using var memory = new Forms.Timer { Interval = 5 * 60 * 1000, Enabled = true };     // Windows may shut down without asking
+        memory.Tick += (_, _) => Remember();
         Forms.Application.Run();
+        Remember();
         tray.Visible = false;
         return 0;
     }
